@@ -35,6 +35,19 @@ export function errorHandler(
     });
   }
 
+  if (err instanceof Prisma.PrismaClientInitializationError) {
+    if (env.NODE_ENV !== 'test') {
+      console.error('Database initialization error:', err.message);
+    }
+    return res.status(503).json({
+      success: false,
+      error: {
+        code: 'DATABASE_UNAVAILABLE',
+        message: 'Could not connect to the database. Please check DATABASE_URL in backend/.env.',
+      },
+    });
+  }
+
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
     if (err.code === 'P2002') {
       return res.status(409).json({

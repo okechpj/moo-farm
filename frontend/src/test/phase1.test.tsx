@@ -1,13 +1,18 @@
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
+import { apiRequest } from '../lib/apiClient';
 import { formatKes, getInitials } from '../lib/formatters';
 import { LoginPage } from '../pages/LoginPage';
 import { UpcomingModulePage } from '../pages/UpcomingModulePage';
 import { useAuthStore } from '../stores/authStore';
 
 describe('Phase 1 Frontend Utilities', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('generates cow and user initials cleanly', () => {
     expect(getInitials('Daisy')).toBe('DA');
     expect(getInitials('Black Beauty')).toBe('BB');
@@ -17,6 +22,47 @@ describe('Phase 1 Frontend Utilities', () => {
 
   it('formats KES currency values cleanly', () => {
     expect(formatKes(1250)).toContain('1,250.00');
+  });
+
+  it('reports unreachable backend clearly when proxy returns non-JSON 500', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: false,
+      status: 500,
+      json: async () => {
+        throw new SyntaxError('Unexpected end of JSON input');
+      },
+    } as unknown as Response);
+
+    await expect(
+      apiRequest('/auth/invitations/accept', { method: 'POST', skipAuth: true }),
+    ).rejects.toMatchObject({
+      status: 500,
+      code: 'SERVER_UNREACHABLE',
+      message: 'Could not reach the farm server. Make sure the backend API is running and try again.',
+    });
+  });
+
+  it('surfaces backend field validation details in ApiClientError message', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      json: async () => ({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Please check the highlighted fields and try again.',
+          details: [{ path: 'body.inviteCode', message: 'Enter the 8-character invite code' }],
+        },
+      }),
+    } as unknown as Response);
+
+    await expect(
+      apiRequest('/auth/invitations/accept', { method: 'POST', skipAuth: true }),
+    ).rejects.toMatchObject({
+      status: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Enter the 8-character invite code',
+    });
   });
 });
 

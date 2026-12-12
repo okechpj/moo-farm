@@ -63,6 +63,35 @@ interface RequestOptions {
   retryOn401?: boolean;
 }
 
+function buildApiError(status: number, json: unknown): ApiClientError {
+  const errObj = (json as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
+
+  if (!errObj && status >= 500) {
+    return new ApiClientError(
+      status,
+      'SERVER_UNREACHABLE',
+      'Could not reach the farm server. Make sure the backend API is running and try again.',
+    );
+  }
+
+  let message = errObj?.message ?? 'Something went wrong. Please try again.';
+  if (Array.isArray(errObj?.details) && errObj.details.length > 0) {
+    const detailMessages = errObj.details
+      .map((d) => (d && typeof d === 'object' && 'message' in d ? String(d.message) : ''))
+      .filter(Boolean);
+    if (detailMessages.length > 0) {
+      message = detailMessages.join(' ');
+    }
+  }
+
+  return new ApiClientError(
+    status,
+    errObj?.code ?? 'REQUEST_FAILED',
+    message,
+    errObj?.details,
+  );
+}
+
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, skipAuth = false, retryOn401 = true } = options;
 
@@ -101,13 +130,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   const json = await response.json().catch(() => null);
 
   if (!response.ok) {
-    const errObj = json?.error;
-    throw new ApiClientError(
-      response.status,
-      errObj?.code ?? 'REQUEST_FAILED',
-      errObj?.message ?? 'Something went wrong. Please try again.',
-      errObj?.details,
-    );
+    throw buildApiError(response.status, json);
   }
 
   return (json?.data ?? json) as T;
