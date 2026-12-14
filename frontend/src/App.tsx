@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppShell } from './components/AppShell';
 import { tryRefreshSession } from './lib/apiClient';
+import { syncFarmNow } from './lib/syncEngine';
 import { CowsPage } from './pages/CowsPage';
 import { CreateFarmPage } from './pages/CreateFarmPage';
 import { CustomersPage } from './pages/CustomersPage';
@@ -14,18 +15,24 @@ import { RegisterPage } from './pages/RegisterPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { UpcomingModulePage } from './pages/UpcomingModulePage';
 import { useAuthStore } from './stores/authStore';
+import { useSyncStore } from './stores/syncStore';
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: 1,
       staleTime: 30_000,
+      networkMode: 'always',
+    },
+    mutations: {
+      networkMode: 'always',
     },
   },
 });
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const accessToken = useAuthStore((s) => s.accessToken);
+  const isOfflineSession = useAuthStore((s) => s.isOfflineSession);
   const isBootstrapping = useAuthStore((s) => s.isBootstrapping);
 
   if (isBootstrapping) {
@@ -39,7 +46,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!accessToken) {
+  if (!accessToken && !isOfflineSession) {
     return <Navigate to="/login" replace />;
   }
 
@@ -72,10 +79,22 @@ function RequireFarm({ children }: { children: React.ReactNode }) {
 export function App() {
   const setOnline = useAuthStore((s) => s.setOnline);
   const setBootstrapping = useAuthStore((s) => s.setBootstrapping);
+  const activeFarmId = useAuthStore((s) => s.activeFarmId);
+  const isOnline = useAuthStore((s) => s.isOnline);
+  const accessToken = useAuthStore((s) => s.accessToken);
+  const isOfflineSession = useAuthStore((s) => s.isOfflineSession);
 
   useEffect(() => {
-    const handleOnline = () => setOnline(true);
+    const handleOnline = () => {
+      setOnline(true);
+      const { activeFarmId: farmId, accessToken: token, isOfflineSession: offlineSess } =
+        useAuthStore.getState();
+      if (farmId && (token || offlineSess)) {
+        void syncFarmNow(farmId, queryClient);
+      }
+    };
     const handleOffline = () => setOnline(false);
+
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
@@ -88,6 +107,28 @@ export function App() {
       window.removeEventListener('offline', handleOffline);
     };
   }, [setOnline, setBootstrapping]);
+
+  // Keep outbox loaded for active farm and auto-sync when online
+  useEffect(() => {
+    void useSyncStore.getState().refreshOutbox(activeFarmId);
+    if (activeFarmId && isOnline && (accessToken || isOfflineSession)) {
+      void syncFarmNow(activeFarmId, queryClient);
+    }
+  }, [activeFarmId, isOnline, accessToken, isOfflineSession]);
+
+  // Periodic background retry for pending outbox mutations while online
+  useEffect(() => {
+    if (!activeFarmId || !isOnline || (!accessToken && !isOfflineSession)) return;
+    const interval = window.setInterval(() => {
+      const hasPending = useSyncStore
+        .getState()
+        .items.some((i) => i.status === 'PENDING_SYNC');
+      if (hasPending) {
+        void syncFarmNow(activeFarmId, queryClient);
+      }
+    }, 60_000);
+    return () => window.clearInterval(interval);
+  }, [activeFarmId, isOnline, accessToken, isOfflineSession]);
 
   return (
     <QueryClientProvider client={queryClient}>

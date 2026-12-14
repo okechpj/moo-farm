@@ -150,6 +150,7 @@ export interface AnimalItem {
   archivedAt: string | null;
   todayLitres?: number;
   version: number;
+  _pendingSync?: boolean;
 }
 
 export interface MilkRecordItem {
@@ -175,6 +176,7 @@ export interface MilkRecordItem {
   };
   version: number;
   createdAt: string;
+  _pendingSync?: boolean;
 }
 
 export interface MilkSummaryData {
@@ -241,6 +243,7 @@ export interface CustomerItem {
   status: CustomerStatus;
   balance: CustomerBalanceSummary | null;
   version: number;
+  _pendingSync?: boolean;
 }
 
 export interface MilkDeliveryItem {
@@ -267,6 +270,7 @@ export interface MilkDeliveryItem {
   };
   version: number;
   createdAt: string;
+  _pendingSync?: boolean;
 }
 
 export interface DailyChecklistItem {
@@ -311,6 +315,7 @@ export interface PaymentItem {
     fullName: string;
   };
   createdAt: string;
+  _pendingSync?: boolean;
 }
 
 export interface CustomerStatementData {
@@ -391,4 +396,60 @@ export interface AuditLogItem {
     phone: string;
   } | null;
   createdAt: string;
+}
+
+export type SyncEntityType =
+  | 'Animal'
+  | 'MilkProduction'
+  | 'Customer'
+  | 'MilkDelivery'
+  | 'Payment';
+
+export type SyncOperationType = 'CREATE' | 'UPDATE' | 'ARCHIVE';
+export type ServerSyncStatus = 'APPLIED' | 'CONFLICT' | 'REJECTED';
+
+export interface SyncMutationPushItem {
+  clientMutationId: string;
+  entityType: SyncEntityType;
+  entityId: string;
+  operation: SyncOperationType;
+  baseVersion?: number;
+  payload: Record<string, unknown>;
+  clientCreatedAt?: string;
+}
+
+export interface SyncMutationPushResult {
+  clientMutationId: string;
+  entityType: SyncEntityType;
+  entityId: string;
+  operation: SyncOperationType;
+  status: ServerSyncStatus;
+  alreadyProcessed: boolean;
+  serverVersion?: number;
+  entity?: unknown;
+  conflictDetails?: Record<string, unknown> | null;
+}
+
+export interface SyncPushResponse {
+  serverTime: string;
+  summary: {
+    total: number;
+    applied: number;
+    conflicts: number;
+    rejected: number;
+  };
+  results: SyncMutationPushResult[];
+}
+
+export interface SyncPullResponse {
+  serverTime: string;
+  isDelta: boolean;
+  since: string | null;
+  changes: {
+    animals: AnimalItem[];
+    milkRecords: MilkRecordItem[];
+    customers: CustomerItem[];
+    deliveries: MilkDeliveryItem[];
+    payments: PaymentItem[];
+  };
 }

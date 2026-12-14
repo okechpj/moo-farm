@@ -21,6 +21,7 @@ function serializeDelivery(d: {
   notes: string | null;
   version: number;
   createdAt: Date;
+  updatedAt: Date;
   customer: { id: string; name: string; phone: string; location: string | null };
   recordedBy: { id: string; fullName: string };
 }) {
@@ -40,6 +41,7 @@ function serializeDelivery(d: {
     recordedBy: d.recordedBy,
     version: d.version,
     createdAt: d.createdAt,
+    updatedAt: d.updatedAt,
   };
 }
 

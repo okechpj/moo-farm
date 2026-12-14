@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { clearOfflineCachesOnLogout, setMeta } from '../db/localDb';
 import {
   AuthSessionPayload,
   ConfigurablePermission,
@@ -9,6 +10,13 @@ import {
 
 const ACTIVE_FARM_STORAGE_KEY = 'moo_active_farm_id';
 const LOCALE_STORAGE_KEY = 'moo_locale';
+export const OFFLINE_SESSION_META_KEY = 'offline_session';
+
+export interface CachedOfflineSession {
+  user: UserProfile;
+  memberships: FarmMembership[];
+  configurablePermissions: ConfigurablePermission[];
+}
 
 interface AuthState {
   accessToken: string | null;
@@ -19,8 +27,10 @@ interface AuthState {
   locale: LocaleCode;
   isOnline: boolean;
   isBootstrapping: boolean;
+  isOfflineSession: boolean;
 
   setSession: (payload: AuthSessionPayload) => void;
+  restoreOfflineSession: (payload: CachedOfflineSession) => void;
   updateMemberships: (memberships: FarmMembership[]) => void;
   setActiveFarmId: (farmId: string) => void;
   setLocale: (locale: LocaleCode) => void;
@@ -58,6 +68,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   locale: loadSavedLocale(),
   isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
   isBootstrapping: true,
+  isOfflineSession: false,
 
   setSession: (payload) => {
     const savedFarmId = get().activeFarmId ?? loadSavedFarmId();
@@ -83,6 +94,34 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       configurablePermissions: payload.configurablePermissions,
       locale: nextLocale,
       isBootstrapping: false,
+      isOfflineSession: false,
+    });
+
+    // Persist non-sensitive session profile in IndexedDB so reopening the PWA offline keeps farm access
+    void setMeta(OFFLINE_SESSION_META_KEY, {
+      user: payload.user,
+      memberships: payload.memberships,
+      configurablePermissions: payload.configurablePermissions,
+    } satisfies CachedOfflineSession);
+  },
+
+  restoreOfflineSession: (payload) => {
+    const savedFarmId = get().activeFarmId ?? loadSavedFarmId();
+    const validSaved = payload.memberships.find((m) => m.farmId === savedFarmId);
+    const nextFarmId = validSaved?.farmId ?? payload.memberships[0]?.farmId ?? null;
+
+    const nextLocale: LocaleCode =
+      payload.user.preferredLocale === 'sw' ? 'sw' : get().locale;
+
+    set({
+      accessToken: null,
+      user: payload.user,
+      memberships: payload.memberships,
+      activeFarmId: nextFarmId,
+      configurablePermissions: payload.configurablePermissions,
+      locale: nextLocale,
+      isBootstrapping: false,
+      isOfflineSession: true,
     });
   },
 
@@ -100,6 +139,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
 
     set({ memberships, activeFarmId: nextFarmId });
+
+    const { user, configurablePermissions } = get();
+    if (user) {
+      void setMeta(OFFLINE_SESSION_META_KEY, {
+        user,
+        memberships,
+        configurablePermissions,
+      } satisfies CachedOfflineSession);
+    }
   },
 
   setActiveFarmId: (farmId) => {
@@ -130,7 +178,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       memberships: [],
       activeFarmId: null,
       isBootstrapping: false,
+      isOfflineSession: false,
     });
+    void clearOfflineCachesOnLogout();
   },
 
   getActiveMembership: () => {

@@ -5,6 +5,7 @@ import { Archive, Droplets, Edit3, Plus, X } from 'lucide-react';
 import { AlertBanner, Badge, Button, Card, InitialsAvatar, Input } from '../components/ui';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
 import { formatKes, formatLitres, formatNairobiDate } from '../lib/formatters';
+import { executeOfflineAwareMutation, patchCachedEndpoint } from '../lib/syncEngine';
 import { useAuthStore } from '../stores/authStore';
 import { AnimalItem, AnimalOrigin, AnimalStatus } from '../types/api';
 
@@ -36,6 +37,7 @@ export function CowsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingAnimal, setEditingAnimal] = useState<AnimalItem | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [pageFeedback, setPageFeedback] = useState<{ tone: 'success' | 'info' | 'error'; msg: string } | null>(null);
 
   // Form fields
   const [name, setName] = useState('');
@@ -87,9 +89,9 @@ export function CowsPage() {
   const saveMutation = useMutation({
     mutationFn: () => {
       const payload = {
-        name,
-        tagNumber,
-        breed,
+        name: name.trim(),
+        tagNumber: tagNumber.trim().toUpperCase(),
+        breed: breed.trim(),
         status,
         origin,
         dateOfBirth: dateOfBirth || null,
@@ -98,21 +100,88 @@ export function CowsPage() {
           origin === 'PURCHASED' && purchasePriceKes !== '' ? Number(purchasePriceKes) : null,
         notes: notes.trim() || null,
       };
-      if (editingAnimal) {
-        return apiRequest(`/farms/${farmId}/animals/${editingAnimal.id}`, {
-          method: 'PATCH',
-          body: payload,
-        });
-      }
-      return apiRequest(`/farms/${farmId}/animals`, {
-        method: 'POST',
-        body: payload,
+
+      const isEdit = Boolean(editingAnimal);
+
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'Animal',
+        operation: isEdit ? 'UPDATE' : 'CREATE',
+        entityId: editingAnimal?.id,
+        baseVersion: editingAnimal?.version,
+        payload,
+        label: isEdit
+          ? `Update cow ${payload.name} (${payload.tagNumber})`
+          : `Add cow ${payload.name} (${payload.tagNumber})`,
+        onlineRequest: (entityId) =>
+          editingAnimal
+            ? apiRequest(`/farms/${farmId}/animals/${editingAnimal.id}`, {
+                method: 'PATCH',
+                body: payload,
+              })
+            : apiRequest(`/farms/${farmId}/animals`, {
+                method: 'POST',
+                body: { ...payload, id: entityId },
+              }),
+        onOptimisticQueue: async (entityId) => {
+          const applyListUpdate = (prev: { animals: AnimalItem[] } | null | undefined) => {
+            const list = prev?.animals ?? [];
+            if (editingAnimal) {
+              return {
+                animals: list.map((a) =>
+                  a.id === editingAnimal.id
+                    ? { ...a, ...payload, _pendingSync: true }
+                    : a,
+                ),
+              };
+            }
+            const optimisticCow: AnimalItem = {
+              id: entityId,
+              farmId,
+              name: payload.name,
+              tagNumber: payload.tagNumber,
+              breed: payload.breed,
+              dateOfBirth: payload.dateOfBirth,
+              photoUrl: null,
+              origin: payload.origin,
+              acquiredDate: payload.acquiredDate,
+              purchasePriceKes: payload.purchasePriceKes,
+              status: payload.status,
+              notes: payload.notes,
+              archivedAt: null,
+              todayLitres: 0,
+              version: 1,
+              _pendingSync: true,
+            };
+            return { animals: [...list, optimisticCow] };
+          };
+
+          queryClient.setQueryData<{ animals: AnimalItem[] }>(['animals', farmId], (prev) =>
+            applyListUpdate(prev),
+          );
+          await patchCachedEndpoint<{ animals: AnimalItem[] }>(
+            farmId,
+            `/farms/${farmId}/animals`,
+            (prev) => applyListUpdate(prev),
+          );
+        },
       });
     },
-    onSuccess: () => {
+    onSuccess: (outcome) => {
       setModalOpen(false);
-      queryClient.invalidateQueries({ queryKey: ['animals', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+      if (outcome.queued) {
+        setPageFeedback({
+          tone: 'info',
+          msg: 'Saved offline — will sync automatically when you are back online.',
+        });
+      } else {
+        setPageFeedback({
+          tone: 'success',
+          msg: editingAnimal ? 'Cow profile updated!' : 'Cow added to your herd!',
+        });
+        queryClient.invalidateQueries({ queryKey: ['animals', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+      }
     },
     onError: (err) => {
       setFormError(err instanceof ApiClientError ? err.message : 'Could not save cow profile.');
@@ -120,11 +189,41 @@ export function CowsPage() {
   });
 
   const archiveMutation = useMutation({
-    mutationFn: (animalId: string) =>
-      apiRequest(`/farms/${farmId}/animals/${animalId}/archive`, { method: 'POST' }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['animals', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+    mutationFn: (animal: AnimalItem) =>
+      executeOfflineAwareMutation({
+        farmId,
+        entityType: 'Animal',
+        operation: 'ARCHIVE',
+        entityId: animal.id,
+        baseVersion: animal.version,
+        payload: {},
+        label: `Archive cow ${animal.name} (${animal.tagNumber})`,
+        onlineRequest: () =>
+          apiRequest(`/farms/${farmId}/animals/${animal.id}/archive`, { method: 'POST' }),
+        onOptimisticQueue: async () => {
+          const removeFromList = (prev: { animals: AnimalItem[] } | null | undefined) => ({
+            animals: (prev?.animals ?? []).filter((a) => a.id !== animal.id),
+          });
+          queryClient.setQueryData<{ animals: AnimalItem[] }>(['animals', farmId], (prev) =>
+            removeFromList(prev),
+          );
+          await patchCachedEndpoint<{ animals: AnimalItem[] }>(
+            farmId,
+            `/farms/${farmId}/animals`,
+            (prev) => removeFromList(prev),
+          );
+        },
+      }),
+    onSuccess: (outcome) => {
+      if (outcome.queued) {
+        setPageFeedback({
+          tone: 'info',
+          msg: 'Cow archive queued offline — will sync automatically when online.',
+        });
+      } else {
+        queryClient.invalidateQueries({ queryKey: ['animals', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+      }
     },
   });
 
@@ -156,6 +255,8 @@ export function CowsPage() {
           </Button>
         )}
       </div>
+
+      {pageFeedback && <AlertBanner tone={pageFeedback.tone} message={pageFeedback.msg} />}
 
       {/* Filter pills only needed once there are multiple cows */}
       {animals.length > 1 && (
@@ -236,6 +337,7 @@ export function CowsPage() {
                           {animal.name}
                         </h2>
                         <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
+                        {animal._pendingSync && <Badge tone="amber">Pending Sync</Badge>}
                       </div>
                       <p className="text-sm font-semibold text-slate-600">
                         Tag: <span className="font-mono text-slate-900">{animal.tagNumber}</span> •{' '}
@@ -321,7 +423,7 @@ export function CowsPage() {
                       variant="ghost"
                       onClick={() => {
                         if (window.confirm(`Archive ${animal.name} (${animal.tagNumber})?`)) {
-                          archiveMutation.mutate(animal.id);
+                          archiveMutation.mutate(animal);
                         }
                       }}
                     >

@@ -13,6 +13,7 @@ import { deliveriesRouter } from './modules/deliveries/deliveries.routes';
 import { farmsRouter } from './modules/farms/farms.routes';
 import { milkRouter } from './modules/milk/milk.routes';
 import { paymentsRouter } from './modules/payments/payments.routes';
+import { syncRouter } from './modules/sync/sync.routes';
 import { farmMembersRouter } from './modules/users/users.routes';
 import { Errors } from './utils/errors';
 import { sendSuccess } from './utils/response';
@@ -58,6 +59,7 @@ export function createApp() {
   app.use('/api/v1/farms/:farmId/customers', customersRouter);
   app.use('/api/v1/farms/:farmId/deliveries', deliveriesRouter);
   app.use('/api/v1/farms/:farmId/payments', paymentsRouter);
+  app.use('/api/v1/farms/:farmId/sync', syncRouter);
 
   app.use((_req, _res, next) => {
     next(Errors.notFound('API endpoint not found'));

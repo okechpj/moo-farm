@@ -1,4 +1,14 @@
-import { useAuthStore } from '../stores/authStore';
+import {
+  buildQueryCacheKey,
+  getCachedQuery,
+  getMeta,
+  setCachedQuery,
+} from '../db/localDb';
+import {
+  CachedOfflineSession,
+  OFFLINE_SESSION_META_KEY,
+  useAuthStore,
+} from '../stores/authStore';
 import { AuthSessionPayload } from '../types/api';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api/v1';
@@ -17,6 +27,18 @@ export class ApiClientError extends Error {
   }
 }
 
+export function isNetworkApiError(err: unknown): boolean {
+  return (
+    err instanceof ApiClientError &&
+    (err.code === 'NETWORK_ERROR' || err.code === 'OFFLINE_NO_CACHE' || err.status === 0)
+  );
+}
+
+function extractFarmIdFromPath(path: string): string | null {
+  const match = /^\/farms\/([^/?]+)/.exec(path);
+  return match ? match[1] : null;
+}
+
 let refreshPromise: Promise<boolean> | null = null;
 
 export async function tryRefreshSession(): Promise<boolean> {
@@ -24,6 +46,17 @@ export async function tryRefreshSession(): Promise<boolean> {
 
   refreshPromise = (async () => {
     try {
+      const authState = useAuthStore.getState();
+
+      // If definitely offline, restore cached session without clearing it
+      if (!authState.isOnline) {
+        const cached = await getMeta<CachedOfflineSession>(OFFLINE_SESSION_META_KEY);
+        if (cached && cached.user) {
+          useAuthStore.getState().restoreOfflineSession(cached);
+        }
+        return false;
+      }
+
       const response = await fetch(`${API_BASE}/auth/refresh`, {
         method: 'POST',
         credentials: 'include',
@@ -31,7 +64,15 @@ export async function tryRefreshSession(): Promise<boolean> {
       });
 
       if (!response.ok) {
-        useAuthStore.getState().clearSession();
+        // Only wipe session on real auth rejection (401/403), not on 5xx / transient gateway failures
+        if (response.status === 401 || response.status === 403) {
+          useAuthStore.getState().clearSession();
+          return false;
+        }
+        const cached = await getMeta<CachedOfflineSession>(OFFLINE_SESSION_META_KEY);
+        if (cached && cached.user && !useAuthStore.getState().user) {
+          useAuthStore.getState().restoreOfflineSession(cached);
+        }
         return false;
       }
 
@@ -47,6 +88,11 @@ export async function tryRefreshSession(): Promise<boolean> {
       useAuthStore.getState().clearSession();
       return false;
     } catch {
+      // Network unreachable — preserve cached offline session so farmer can keep working
+      const cached = await getMeta<CachedOfflineSession>(OFFLINE_SESSION_META_KEY);
+      if (cached && cached.user && !useAuthStore.getState().user) {
+        useAuthStore.getState().restoreOfflineSession(cached);
+      }
       return false;
     } finally {
       refreshPromise = null;
@@ -61,6 +107,7 @@ interface RequestOptions {
   body?: unknown;
   skipAuth?: boolean;
   retryOn401?: boolean;
+  skipCache?: boolean;
 }
 
 function buildApiError(status: number, json: unknown): ApiClientError {
@@ -93,13 +140,41 @@ function buildApiError(status: number, json: unknown): ApiClientError {
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, skipAuth = false, retryOn401 = true } = options;
+  const {
+    method = 'GET',
+    body,
+    skipAuth = false,
+    retryOn401 = true,
+    skipCache = false,
+  } = options;
+
+  const authState = useAuthStore.getState();
+  const farmId = extractFarmIdFromPath(path);
+  const canUseOfflineCache =
+    method === 'GET' && !skipCache && Boolean(farmId) && !path.includes('/sync/');
+  const cacheKey =
+    canUseOfflineCache && farmId
+      ? buildQueryCacheKey(authState.user?.id ?? 'anon', farmId, path)
+      : null;
+
+  // Fast offline read path: return cached response immediately when offline
+  if (cacheKey && (!authState.isOnline || (authState.isOfflineSession && !authState.accessToken))) {
+    const cached = await getCachedQuery<T>(cacheKey);
+    if (cached) {
+      return cached.data;
+    }
+    throw new ApiClientError(
+      0,
+      'OFFLINE_NO_CACHE',
+      'You are offline and this data has not been saved to this device yet. Connect to the internet once to load it.',
+    );
+  }
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
 
-  const token = useAuthStore.getState().accessToken;
+  const token = authState.accessToken;
   if (!skipAuth && token) {
     headers.Authorization = `Bearer ${token}`;
   }
@@ -113,6 +188,13 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
+    // Graceful network-drop fallback to cached GET data if available
+    if (cacheKey) {
+      const cached = await getCachedQuery<T>(cacheKey);
+      if (cached) {
+        return cached.data;
+      }
+    }
     throw new ApiClientError(
       0,
       'NETWORK_ERROR',
@@ -133,5 +215,17 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     throw buildApiError(response.status, json);
   }
 
-  return (json?.data ?? json) as T;
+  const data = (json?.data ?? json) as T;
+
+  if (cacheKey && farmId) {
+    void setCachedQuery({
+      cacheKey,
+      farmId,
+      endpoint: path,
+      data,
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  return data;
 }

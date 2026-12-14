@@ -20,6 +20,7 @@ import {
   getDefaultMilkingSession,
   getNairobiTodayDate,
 } from '../lib/formatters';
+import { executeOfflineAwareMutation, patchCachedEndpoint } from '../lib/syncEngine';
 import { useAuthStore } from '../stores/authStore';
 import {
   AnimalItem,
@@ -76,7 +77,7 @@ export function MilkPage() {
   const [spoiledLitres, setSpoiledLitres] = useState('');
   const [notes, setNotes] = useState('');
   const [showSplit, setShowSplit] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: 'success' | 'error'; msg: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ tone: 'success' | 'info' | 'error'; msg: string } | null>(null);
 
   // Auto-select sole active cow for 1-cow farm fast path
   useEffect(() => {
@@ -94,33 +95,139 @@ export function MilkPage() {
   const [corrReason, setCorrReason] = useState('');
   const [corrError, setCorrError] = useState<string | null>(null);
 
+  const user = useAuthStore((s) => s.user);
+
   const recordMutation = useMutation({
-    mutationFn: () =>
-      apiRequest(`/farms/${farmId}/milk`, {
-        method: 'POST',
-        body: {
-          animalId,
-          recordDate,
-          session,
-          quantityLitres: Number(quantityLitres),
-          homeUseLitres: homeUseLitres ? Number(homeUseLitres) : 0,
-          soldLitres: soldLitres ? Number(soldLitres) : 0,
-          spoiledLitres: spoiledLitres ? Number(spoiledLitres) : 0,
-          notes: notes.trim() || undefined,
+    mutationFn: () => {
+      const qty = Number(quantityLitres);
+      const home = homeUseLitres ? Number(homeUseLitres) : 0;
+      const sold = soldLitres ? Number(soldLitres) : 0;
+      const spoiled = spoiledLitres ? Number(spoiledLitres) : 0;
+      const selectedCow = animals.find((a) => a.id === animalId);
+
+      const payload = {
+        animalId,
+        recordDate,
+        session,
+        quantityLitres: qty,
+        homeUseLitres: home,
+        soldLitres: sold,
+        spoiledLitres: spoiled,
+        notes: notes.trim() || undefined,
+      };
+
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'MilkProduction',
+        operation: 'CREATE',
+        payload,
+        label: `Record ${qty} L ${session === 'MORNING' ? 'morning' : 'evening'} milk${selectedCow ? ` (${selectedCow.name})` : ''}`,
+        onlineRequest: (entityId) =>
+          apiRequest(`/farms/${farmId}/milk`, {
+            method: 'POST',
+            body: { ...payload, id: entityId },
+          }),
+        onOptimisticQueue: async (entityId) => {
+          const optimisticRecord: MilkRecordItem = {
+            id: entityId,
+            farmId,
+            animalId,
+            animalName: selectedCow?.name ?? 'Cow',
+            animalTag: selectedCow?.tagNumber ?? '',
+            recordDate,
+            session,
+            quantityLitres: qty,
+            homeUseLitres: home,
+            soldLitres: sold,
+            spoiledLitres: spoiled,
+            availableForSaleLitres: Math.max(0, Number((qty - home - spoiled).toFixed(2))),
+            isWithheld: false,
+            notes: notes.trim() || null,
+            correctionReason: null,
+            recordedBy: {
+              id: user?.id ?? 'local',
+              fullName: user?.fullName ?? 'You',
+              phone: user?.phone ?? '',
+            },
+            version: 1,
+            createdAt: new Date().toISOString(),
+            _pendingSync: true,
+          };
+
+          const prependRecord = (prev: { records: MilkRecordItem[] } | null | undefined) => ({
+            records: [optimisticRecord, ...(prev?.records ?? [])],
+          });
+
+          queryClient.setQueryData<{ records: MilkRecordItem[] }>(['milk-records', farmId], (prev) =>
+            prependRecord(prev),
+          );
+          await patchCachedEndpoint<{ records: MilkRecordItem[] }>(
+            farmId,
+            `/farms/${farmId}/milk?limit=40`,
+            (prev) => prependRecord(prev),
+          );
+
+          // Update today's summary counters optimistically when recording for today
+          const todayStr = getNairobiTodayDate();
+          if (recordDate === todayStr) {
+            const updateSummary = (prev: MilkSummaryData | null | undefined) => {
+              if (!prev) return null;
+              const addMorning = session === 'MORNING' ? qty : 0;
+              const addEvening = session === 'EVENING' ? qty : 0;
+              const addAvail = Math.max(0, qty - home - spoiled);
+              return {
+                ...prev,
+                today: {
+                  ...prev.today,
+                  morningLitres: Number((prev.today.morningLitres + addMorning).toFixed(2)),
+                  eveningLitres: Number((prev.today.eveningLitres + addEvening).toFixed(2)),
+                  totalLitres: Number((prev.today.totalLitres + qty).toFixed(2)),
+                  homeUseLitres: Number((prev.today.homeUseLitres + home).toFixed(2)),
+                  soldLitres: Number((prev.today.soldLitres + sold).toFixed(2)),
+                  spoiledLitres: Number((prev.today.spoiledLitres + spoiled).toFixed(2)),
+                  availableForSaleLitres: Number(
+                    (prev.today.availableForSaleLitres + addAvail).toFixed(2),
+                  ),
+                },
+                weeklyTotalLitres: Number((prev.weeklyTotalLitres + qty).toFixed(2)),
+                monthly: {
+                  ...prev.monthly,
+                  totalLitres: Number((prev.monthly.totalLitres + qty).toFixed(2)),
+                },
+              };
+            };
+
+            queryClient.setQueryData<MilkSummaryData>(['milk-summary', farmId], (prev) =>
+              updateSummary(prev) ?? prev,
+            );
+            await patchCachedEndpoint<MilkSummaryData>(
+              farmId,
+              `/farms/${farmId}/milk/summary?days=14`,
+              (prev) => updateSummary(prev),
+            );
+          }
         },
-      }),
-    onSuccess: () => {
+      });
+    },
+    onSuccess: (outcome) => {
       setQuantityLitres('');
       setHomeUseLitres('');
       setSoldLitres('');
       setSpoiledLitres('');
       setNotes('');
-      setFeedback({ tone: 'success', msg: 'Milk production saved!' });
-      queryClient.invalidateQueries({ queryKey: ['milk-summary', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['milk-records', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['milk-supply-balance', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['animals', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+      if (outcome.queued) {
+        setFeedback({
+          tone: 'info',
+          msg: 'Milk record saved offline — will sync automatically when you are back online.',
+        });
+      } else {
+        setFeedback({ tone: 'success', msg: 'Milk production saved!' });
+        queryClient.invalidateQueries({ queryKey: ['milk-summary', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['milk-records', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['milk-supply-balance', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['animals', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+      }
     },
     onError: (err) => {
       setFeedback({
@@ -131,24 +238,69 @@ export function MilkPage() {
   });
 
   const correctMutation = useMutation({
-    mutationFn: () =>
-      apiRequest(`/farms/${farmId}/milk/${correcting!.id}/correct`, {
-        method: 'POST',
-        body: {
-          quantityLitres: Number(corrQty),
-          homeUseLitres: corrHome ? Number(corrHome) : 0,
-          soldLitres: corrSold ? Number(corrSold) : 0,
-          spoiledLitres: corrSpoiled ? Number(corrSpoiled) : 0,
-          correctionReason: corrReason,
+    mutationFn: () => {
+      const target = correcting!;
+      const payload = {
+        quantityLitres: Number(corrQty),
+        homeUseLitres: corrHome ? Number(corrHome) : 0,
+        soldLitres: corrSold ? Number(corrSold) : 0,
+        spoiledLitres: corrSpoiled ? Number(corrSpoiled) : 0,
+        correctionReason: corrReason.trim(),
+      };
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'MilkProduction',
+        operation: 'UPDATE',
+        entityId: target.id,
+        baseVersion: target.version,
+        payload,
+        label: `Correct milk entry (${target.animalName} ${target.recordDate})`,
+        onlineRequest: () =>
+          apiRequest(`/farms/${farmId}/milk/${target.id}/correct`, {
+            method: 'POST',
+            body: payload,
+          }),
+        onOptimisticQueue: async () => {
+          const patchRecords = (prev: { records: MilkRecordItem[] } | null | undefined) => ({
+            records: (prev?.records ?? []).map((r) =>
+              r.id === target.id
+                ? {
+                    ...r,
+                    quantityLitres: payload.quantityLitres,
+                    homeUseLitres: payload.homeUseLitres,
+                    soldLitres: payload.soldLitres,
+                    spoiledLitres: payload.spoiledLitres,
+                    correctionReason: payload.correctionReason,
+                    _pendingSync: true,
+                  }
+                : r,
+            ),
+          });
+          queryClient.setQueryData<{ records: MilkRecordItem[] }>(['milk-records', farmId], (prev) =>
+            patchRecords(prev),
+          );
+          await patchCachedEndpoint<{ records: MilkRecordItem[] }>(
+            farmId,
+            `/farms/${farmId}/milk?limit=40`,
+            (prev) => patchRecords(prev),
+          );
         },
-      }),
-    onSuccess: () => {
+      });
+    },
+    onSuccess: (outcome) => {
       setCorrecting(null);
       setCorrError(null);
-      queryClient.invalidateQueries({ queryKey: ['milk-summary', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['milk-records', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['milk-supply-balance', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+      if (outcome.queued) {
+        setFeedback({
+          tone: 'info',
+          msg: 'Milk correction saved offline — will sync automatically when back online.',
+        });
+      } else {
+        queryClient.invalidateQueries({ queryKey: ['milk-summary', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['milk-records', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['milk-supply-balance', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+      }
     },
     onError: (err) => {
       setCorrError(err instanceof ApiClientError ? err.message : 'Could not correct entry.');
@@ -500,6 +652,7 @@ export function MilkPage() {
                       {rec.session === 'MORNING' ? 'Morning' : 'Evening'}
                     </Badge>
                     <span className="text-sm font-semibold text-slate-800">{rec.animalName}</span>
+                    {rec._pendingSync && <Badge tone="amber">Pending Sync</Badge>}
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500">
                     {formatNairobiDate(rec.recordDate)} • Recorded by {rec.recordedBy.fullName}

@@ -24,6 +24,7 @@ import { FarmDashboardData } from '../types/api';
 
 export function DashboardPage() {
   const t = useT();
+  const isOnline = useAuthStore((s) => s.isOnline);
   const activeMembership = useAuthStore((s) => s.getActiveMembership());
   const farmId = activeMembership?.farmId;
 
@@ -68,6 +69,14 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-5">
+      {!isOnline && (
+        <AlertBanner
+          tone="info"
+          title="Offline Mode"
+          message="Showing cached farm data from this device. Any milk, cow, delivery, or payment entries you save will sync automatically when you reconnect."
+        />
+      )}
+
       {/* Today's Milk & Farm Hero */}
       <Card className="bg-gradient-to-br from-[#1b6b3a] to-[#14532d] text-white border-none">
         <div className="flex flex-wrap items-start justify-between gap-3">

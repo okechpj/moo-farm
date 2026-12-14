@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   BarChart3,
+  Clock,
   Droplets,
   HeartPulse,
   LayoutDashboard,
   LogOut,
   Menu,
   Milk,
+  RefreshCw,
   Settings,
   Users,
   Wallet,
@@ -19,6 +22,8 @@ import {
 import { useT } from '../i18n/translations';
 import { apiRequest } from '../lib/apiClient';
 import { useAuthStore } from '../stores/authStore';
+import { useSyncStore } from '../stores/syncStore';
+import { SyncStatusModal } from './SyncStatusModal';
 import { Badge, InitialsAvatar } from './ui';
 
 interface NavItem {
@@ -43,6 +48,15 @@ export function AppShell() {
   const isOnline = useAuthStore((s) => s.isOnline);
   const clearSession = useAuthStore((s) => s.clearSession);
   const activeMembership = useAuthStore((s) => s.getActiveMembership());
+
+  const syncItems = useSyncStore((s) => s.items);
+  const isSyncing = useSyncStore((s) => s.isSyncing);
+  const setSyncDrawerOpen = useSyncStore((s) => s.setDrawerOpen);
+
+  const pendingSyncCount = syncItems.filter((i) => i.status === 'PENDING_SYNC').length;
+  const conflictSyncCount = syncItems.filter((i) => i.status === 'CONFLICT').length;
+  const failedSyncCount = syncItems.filter((i) => i.status === 'SYNC_FAILED').length;
+  const attentionSyncCount = conflictSyncCount + failedSyncCount;
 
   const perms = new Set(activeMembership?.permissions ?? []);
 
@@ -195,6 +209,40 @@ export function AppShell() {
                 </select>
               )}
 
+              <button
+                type="button"
+                onClick={() => setSyncDrawerOpen(true)}
+                aria-label="Open offline sync status"
+                className="inline-flex items-center focus:outline-none"
+              >
+                {isSyncing ? (
+                  <Badge tone="blue">
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                    <span className="hidden sm:inline">{t.sync.syncing}</span>
+                  </Badge>
+                ) : attentionSyncCount > 0 ? (
+                  <Badge tone="red">
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    {attentionSyncCount}{' '}
+                    {conflictSyncCount > 0
+                      ? conflictSyncCount === 1
+                        ? t.sync.conflict
+                        : t.sync.conflicts
+                      : t.sync.failed}
+                  </Badge>
+                ) : pendingSyncCount > 0 ? (
+                  <Badge tone="amber">
+                    <Clock className="h-3.5 w-3.5" />
+                    {pendingSyncCount} {t.sync.pending}
+                  </Badge>
+                ) : (
+                  <Badge tone="slate">
+                    <RefreshCw className="h-3 w-3" />
+                    <span className="hidden sm:inline">{t.sync.synced}</span>
+                  </Badge>
+                )}
+              </button>
+
               <Badge tone={isOnline ? 'green' : 'amber'}>
                 {isOnline ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
                 {isOnline ? t.online : t.offline}
@@ -304,6 +352,7 @@ export function AppShell() {
           </div>
         </div>
       )}
+      <SyncStatusModal />
     </div>
   );
 }

@@ -19,6 +19,7 @@ import {
   formatNairobiDate,
   getNairobiTodayDate,
 } from '../lib/formatters';
+import { executeOfflineAwareMutation, patchCachedEndpoint } from '../lib/syncEngine';
 import { useAuthStore } from '../stores/authStore';
 import {
   CustomerItem,
@@ -51,7 +52,8 @@ export function CustomersPage() {
       : 'deliveries';
 
   const [selectedDate, setSelectedDate] = useState(getNairobiTodayDate());
-  const [deliveryFeedback, setDeliveryFeedback] = useState<{ tone: 'success' | 'error'; msg: string } | null>(null);
+  const [deliveryFeedback, setDeliveryFeedback] = useState<{ tone: 'success' | 'info' | 'error'; msg: string } | null>(null);
+  const user = useAuthStore((s) => s.user);
 
   // Queries
   const checklistQuery = useQuery({
@@ -90,18 +92,116 @@ export function CustomersPage() {
       quantityLitres: number;
       deliveryDate: string;
       notes?: string;
-    }) =>
-      apiRequest(`/farms/${farmId}/deliveries`, {
-        method: 'POST',
-        body: { ...payload, deliveryStatus: 'DELIVERED' },
-      }),
-    onSuccess: () => {
+    }) => {
+      const cust = customers.find((c) => c.id === payload.customerId);
+      const body = { ...payload, deliveryStatus: 'DELIVERED' as const };
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'MilkDelivery',
+        operation: 'CREATE',
+        payload: body,
+        label: `Deliver ${payload.quantityLitres} L to ${cust?.name ?? 'customer'}`,
+        onlineRequest: (entityId) =>
+          apiRequest(`/farms/${farmId}/deliveries`, {
+            method: 'POST',
+            body: { ...body, id: entityId },
+          }),
+        onOptimisticQueue: async (entityId) => {
+          const updateChecklist = (prev: DailyChecklistResponse | null | undefined) => {
+            if (!prev) return null;
+            return {
+              ...prev,
+              supplyBalance: {
+                ...prev.supplyBalance,
+                deliveredLitres: Number(
+                  (prev.supplyBalance.deliveredLitres + payload.quantityLitres).toFixed(2),
+                ),
+                unfulfilledDemandLitres: Math.max(
+                  0,
+                  Number(
+                    (prev.supplyBalance.unfulfilledDemandLitres - payload.quantityLitres).toFixed(2),
+                  ),
+                ),
+              },
+              checklist: prev.checklist.map((item) => {
+                if (item.customerId !== payload.customerId) return item;
+                const unitPrice = item.agreedPricePerLitre;
+                const totalAmount = Number((payload.quantityLitres * unitPrice).toFixed(2));
+                const nextDelivered = Number(
+                  (item.deliveredTodayLitres + payload.quantityLitres).toFixed(2),
+                );
+                const nextRemaining = Math.max(
+                  0,
+                  Number((item.expectedDailyLitres - nextDelivered).toFixed(2)),
+                );
+                return {
+                  ...item,
+                  deliveredTodayLitres: nextDelivered,
+                  remainingLitres: nextRemaining,
+                  isFulfilled:
+                    item.expectedDailyLitres > 0
+                      ? nextDelivered >= item.expectedDailyLitres
+                      : nextDelivered > 0,
+                  deliveries: [
+                    ...item.deliveries,
+                    {
+                      id: entityId,
+                      farmId,
+                      customerId: item.customerId,
+                      customer: {
+                        id: item.customerId,
+                        name: item.name,
+                        phone: item.phone,
+                        location: item.location,
+                      },
+                      deliveryDate: payload.deliveryDate,
+                      quantityLitres: payload.quantityLitres,
+                      unitPriceKes: unitPrice,
+                      totalAmountKes: totalAmount,
+                      paidAmountKes: 0,
+                      deliveryStatus: 'DELIVERED' as const,
+                      paymentStatus: 'UNPAID' as const,
+                      notes: payload.notes ?? null,
+                      recordedBy: {
+                        id: user?.id ?? 'local',
+                        fullName: user?.fullName ?? 'You',
+                      },
+                      version: 1,
+                      createdAt: new Date().toISOString(),
+                      _pendingSync: true,
+                    },
+                  ],
+                };
+              }),
+            };
+          };
+
+          queryClient.setQueryData<DailyChecklistResponse>(
+            ['deliveries-checklist', farmId, payload.deliveryDate],
+            (prev) => updateChecklist(prev) ?? prev,
+          );
+          await patchCachedEndpoint<DailyChecklistResponse>(
+            farmId,
+            `/farms/${farmId}/deliveries/daily-checklist?date=${payload.deliveryDate}`,
+            (prev) => updateChecklist(prev),
+          );
+        },
+      });
+    },
+    onSuccess: (outcome) => {
       setCustomDeliveryCust(null);
-      setDeliveryFeedback({ tone: 'success', msg: 'Delivery recorded!' });
-      queryClient.invalidateQueries({ queryKey: ['deliveries-checklist', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['customers', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['milk-supply-balance', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+      if (outcome.queued) {
+        setDeliveryFeedback({
+          tone: 'info',
+          msg: 'Delivery saved offline — will sync automatically when you are back online.',
+        });
+      } else {
+        setDeliveryFeedback({ tone: 'success', msg: 'Delivery recorded!' });
+        queryClient.invalidateQueries({ queryKey: ['deliveries-checklist', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['customers', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['milk-supply-balance', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+      }
     },
     onError: (err) => {
       setDeliveryFeedback({
@@ -152,28 +252,91 @@ export function CustomersPage() {
   const saveCustomerMutation = useMutation({
     mutationFn: () => {
       const body = {
-        name: custName,
-        phone: custPhone,
+        name: custName.trim(),
+        phone: custPhone.trim(),
         location: custLocation.trim() || null,
         agreedPricePerLitre: Number(custPrice),
         expectedDailyLitres: Number(custExpected || 0),
         agreementNotes: custNotes.trim() || null,
         status: custStatus,
       };
-      if (editingCustomer) {
-        return apiRequest(`/farms/${farmId}/customers/${editingCustomer.id}`, {
-          method: 'PATCH',
-          body,
-        });
-      }
-      return apiRequest(`/farms/${farmId}/customers`, { method: 'POST', body });
+      const isEdit = Boolean(editingCustomer);
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'Customer',
+        operation: isEdit ? 'UPDATE' : 'CREATE',
+        entityId: editingCustomer?.id,
+        baseVersion: editingCustomer?.version,
+        payload: body,
+        label: isEdit ? `Update customer ${body.name}` : `Add customer ${body.name}`,
+        onlineRequest: (entityId) =>
+          editingCustomer
+            ? apiRequest(`/farms/${farmId}/customers/${editingCustomer.id}`, {
+                method: 'PATCH',
+                body,
+              })
+            : apiRequest(`/farms/${farmId}/customers`, {
+                method: 'POST',
+                body: { ...body, id: entityId },
+              }),
+        onOptimisticQueue: async (entityId) => {
+          const updateCustomers = (prev: { customers: CustomerItem[] } | null | undefined) => {
+            const list = prev?.customers ?? [];
+            if (editingCustomer) {
+              return {
+                customers: list.map((c) =>
+                  c.id === editingCustomer.id ? { ...c, ...body, _pendingSync: true } : c,
+                ),
+              };
+            }
+            const optimisticCust: CustomerItem = {
+              id: entityId,
+              farmId,
+              name: body.name,
+              phone: body.phone,
+              location: body.location,
+              agreedPricePerLitre: body.agreedPricePerLitre,
+              expectedDailyLitres: body.expectedDailyLitres,
+              agreementNotes: body.agreementNotes,
+              status: body.status,
+              balance: canViewPayments
+                ? {
+                    totalBilledKes: 0,
+                    totalPaidKes: 0,
+                    outstandingBalanceKes: 0,
+                    creditBalanceKes: 0,
+                  }
+                : null,
+              version: 1,
+              _pendingSync: true,
+            };
+            return { customers: [...list, optimisticCust] };
+          };
+
+          queryClient.setQueryData<{ customers: CustomerItem[] }>(['customers', farmId], (prev) =>
+            updateCustomers(prev),
+          );
+          await patchCachedEndpoint<{ customers: CustomerItem[] }>(
+            farmId,
+            `/farms/${farmId}/customers`,
+            (prev) => updateCustomers(prev),
+          );
+        },
+      });
     },
-    onSuccess: () => {
+    onSuccess: (outcome) => {
       setCustomerModalOpen(false);
-      queryClient.invalidateQueries({ queryKey: ['customers', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['deliveries-checklist', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['milk-supply-balance', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+      if (outcome.queued) {
+        setDeliveryFeedback({
+          tone: 'info',
+          msg: 'Customer saved offline — will sync automatically when you are back online.',
+        });
+      } else {
+        queryClient.invalidateQueries({ queryKey: ['customers', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['deliveries-checklist', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['milk-supply-balance', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+      }
     },
     onError: (err) => {
       setCustError(err instanceof ApiClientError ? err.message : 'Could not save customer.');
@@ -198,30 +361,88 @@ export function CustomersPage() {
   const [payRef, setPayRef] = useState('');
   const [payDate, setPayDate] = useState(getNairobiTodayDate());
   const [payNotes, setPayNotes] = useState('');
-  const [payFeedback, setPayFeedback] = useState<{ tone: 'success' | 'error'; msg: string } | null>(null);
+  const [payFeedback, setPayFeedback] = useState<{ tone: 'success' | 'info' | 'error'; msg: string } | null>(null);
 
   const recordPaymentMutation = useMutation({
-    mutationFn: () =>
-      apiRequest(`/farms/${farmId}/payments`, {
-        method: 'POST',
-        body: {
-          customerId: payCustomerId,
-          amountKes: Number(payAmount),
-          method: payMethod,
-          referenceCode: payRef.trim() || undefined,
-          paymentDate: payDate,
-          notes: payNotes.trim() || undefined,
+    mutationFn: () => {
+      const amountNum = Number(payAmount);
+      const cust = customers.find((c) => c.id === payCustomerId);
+      const payload = {
+        customerId: payCustomerId,
+        amountKes: amountNum,
+        method: payMethod,
+        referenceCode: payRef.trim() || undefined,
+        paymentDate: payDate,
+        notes: payNotes.trim() || undefined,
+      };
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'Payment',
+        operation: 'CREATE',
+        payload,
+        label: `Record KES ${amountNum} payment from ${cust?.name ?? 'customer'}`,
+        onlineRequest: (entityId) =>
+          apiRequest(`/farms/${farmId}/payments`, {
+            method: 'POST',
+            body: { ...payload, id: entityId },
+          }),
+        onOptimisticQueue: async (entityId) => {
+          const optimisticPayment: PaymentItem = {
+            id: entityId,
+            farmId,
+            customerId: payCustomerId,
+            customer: {
+              id: payCustomerId,
+              name: cust?.name ?? 'Customer',
+              phone: cust?.phone ?? '',
+            },
+            paymentDate: payDate,
+            amountKes: amountNum,
+            method: payMethod,
+            referenceCode: payRef.trim() || null,
+            notes: payNotes.trim() || null,
+            isVoided: false,
+            voidReason: null,
+            voidedAt: null,
+            recordedBy: {
+              id: user?.id ?? 'local',
+              fullName: user?.fullName ?? 'You',
+            },
+            createdAt: new Date().toISOString(),
+            _pendingSync: true,
+          };
+
+          const prependPayment = (prev: { payments: PaymentItem[] } | null | undefined) => ({
+            payments: [optimisticPayment, ...(prev?.payments ?? [])],
+          });
+
+          queryClient.setQueryData<{ payments: PaymentItem[] }>(['payments', farmId], (prev) =>
+            prependPayment(prev),
+          );
+          await patchCachedEndpoint<{ payments: PaymentItem[] }>(
+            farmId,
+            `/farms/${farmId}/payments?limit=50`,
+            (prev) => prependPayment(prev),
+          );
         },
-      }),
-    onSuccess: () => {
+      });
+    },
+    onSuccess: (outcome) => {
       setPayAmount('');
       setPayRef('');
       setPayNotes('');
-      setPayFeedback({ tone: 'success', msg: 'Payment recorded and allocated to deliveries!' });
-      queryClient.invalidateQueries({ queryKey: ['payments', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['customers', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['deliveries-checklist', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+      if (outcome.queued) {
+        setPayFeedback({
+          tone: 'info',
+          msg: 'Payment saved offline — will sync & allocate automatically when back online.',
+        });
+      } else {
+        setPayFeedback({ tone: 'success', msg: 'Payment recorded and allocated to deliveries!' });
+        queryClient.invalidateQueries({ queryKey: ['payments', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['customers', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['deliveries-checklist', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+      }
     },
     onError: (err) => {
       setPayFeedback({
@@ -233,14 +454,43 @@ export function CustomersPage() {
 
   const voidPaymentMutation = useMutation({
     mutationFn: ({ paymentId, reason }: { paymentId: string; reason: string }) =>
-      apiRequest(`/farms/${farmId}/payments/${paymentId}/void`, {
-        method: 'POST',
-        body: { reason },
+      executeOfflineAwareMutation({
+        farmId,
+        entityType: 'Payment',
+        operation: 'ARCHIVE',
+        entityId: paymentId,
+        payload: { reason },
+        label: `Void payment`,
+        onlineRequest: () =>
+          apiRequest(`/farms/${farmId}/payments/${paymentId}/void`, {
+            method: 'POST',
+            body: { reason },
+          }),
+        onOptimisticQueue: async () => {
+          const removePayment = (prev: { payments: PaymentItem[] } | null | undefined) => ({
+            payments: (prev?.payments ?? []).filter((p) => p.id !== paymentId),
+          });
+          queryClient.setQueryData<{ payments: PaymentItem[] }>(['payments', farmId], (prev) =>
+            removePayment(prev),
+          );
+          await patchCachedEndpoint<{ payments: PaymentItem[] }>(
+            farmId,
+            `/farms/${farmId}/payments?limit=50`,
+            (prev) => removePayment(prev),
+          );
+        },
       }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['payments', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['customers', farmId] });
-      queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+    onSuccess: (outcome) => {
+      if (outcome.queued) {
+        setPayFeedback({
+          tone: 'info',
+          msg: 'Payment void queued offline — will sync automatically when back online.',
+        });
+      } else {
+        queryClient.invalidateQueries({ queryKey: ['payments', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['customers', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+      }
     },
   });
 
@@ -426,17 +676,20 @@ export function CustomersPage() {
                             {formatLitres(d.quantityLitres)} ({formatKes(d.totalAmountKes)}) • by{' '}
                             {d.recordedBy.fullName}
                           </span>
-                          <Badge
-                            tone={
-                              d.paymentStatus === 'PAID'
-                                ? 'green'
-                                : d.paymentStatus === 'PARTIALLY_PAID'
-                                  ? 'blue'
-                                  : 'slate'
-                            }
-                          >
-                            {d.paymentStatus.replace('_', ' ')}
-                          </Badge>
+                          <div className="flex items-center gap-1.5">
+                            {d._pendingSync && <Badge tone="amber">Pending Sync</Badge>}
+                            <Badge
+                              tone={
+                                d.paymentStatus === 'PAID'
+                                  ? 'green'
+                                  : d.paymentStatus === 'PARTIALLY_PAID'
+                                    ? 'blue'
+                                    : 'slate'
+                              }
+                            >
+                              {d.paymentStatus.replace('_', ' ')}
+                            </Badge>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -470,6 +723,7 @@ export function CustomersPage() {
                       <div className="flex items-center gap-2">
                         <p className="font-bold text-slate-900">{c.name}</p>
                         <Badge tone={c.status === 'ACTIVE' ? 'green' : 'slate'}>{c.status}</Badge>
+                        {c._pendingSync && <Badge tone="amber">Pending Sync</Badge>}
                       </div>
                       <p className="text-xs text-slate-600">
                         {c.phone}
@@ -700,6 +954,7 @@ export function CustomersPage() {
                           </span>
                           <Badge tone="blue">{p.method === 'MPESA' ? 'M-Pesa' : p.method}</Badge>
                           <span className="font-semibold text-slate-900">{p.customer.name}</span>
+                          {p._pendingSync && <Badge tone="amber">Pending Sync</Badge>}
                         </div>
                         <p className="text-xs text-slate-500 mt-0.5">
                           {formatNairobiDate(p.paymentDate)} • Recorded by {p.recordedBy.fullName}
