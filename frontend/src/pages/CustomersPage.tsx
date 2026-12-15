@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { AlertBanner, Badge, Button, Card, InitialsAvatar, Input } from '../components/ui';
+import { tFmt, useT } from '../i18n/translations';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
 import {
   formatKes,
@@ -33,6 +34,8 @@ import {
 type TabKey = 'deliveries' | 'customers' | 'payments';
 
 export function CustomersPage() {
+  const t = useT();
+  const locale = useAuthStore((s) => s.locale);
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeMembership = useAuthStore((s) => s.getActiveMembership());
@@ -52,7 +55,10 @@ export function CustomersPage() {
       : 'deliveries';
 
   const [selectedDate, setSelectedDate] = useState(getNairobiTodayDate());
-  const [deliveryFeedback, setDeliveryFeedback] = useState<{ tone: 'success' | 'info' | 'error'; msg: string } | null>(null);
+  const [deliveryFeedback, setDeliveryFeedback] = useState<{
+    tone: 'success' | 'info' | 'error';
+    msg: string;
+  } | null>(null);
   const user = useAuthStore((s) => s.user);
 
   // Queries
@@ -100,7 +106,10 @@ export function CustomersPage() {
         entityType: 'MilkDelivery',
         operation: 'CREATE',
         payload: body,
-        label: `Deliver ${payload.quantityLitres} L to ${cust?.name ?? 'customer'}`,
+        label: tFmt(t.customers.syncLabelDeliver, {
+          qty: payload.quantityLitres,
+          name: cust?.name ?? t.common.customer,
+        }),
         onlineRequest: (entityId) =>
           apiRequest(`/farms/${farmId}/deliveries`, {
             method: 'POST',
@@ -119,7 +128,9 @@ export function CustomersPage() {
                 unfulfilledDemandLitres: Math.max(
                   0,
                   Number(
-                    (prev.supplyBalance.unfulfilledDemandLitres - payload.quantityLitres).toFixed(2),
+                    (prev.supplyBalance.unfulfilledDemandLitres - payload.quantityLitres).toFixed(
+                      2,
+                    ),
                   ),
                 ),
               },
@@ -164,7 +175,7 @@ export function CustomersPage() {
                       notes: payload.notes ?? null,
                       recordedBy: {
                         id: user?.id ?? 'local',
-                        fullName: user?.fullName ?? 'You',
+                        fullName: user?.fullName ?? t.common.you,
                       },
                       version: 1,
                       createdAt: new Date().toISOString(),
@@ -193,10 +204,10 @@ export function CustomersPage() {
       if (outcome.queued) {
         setDeliveryFeedback({
           tone: 'info',
-          msg: 'Delivery saved offline — will sync automatically when you are back online.',
+          msg: t.customers.deliverySavedOffline,
         });
       } else {
-        setDeliveryFeedback({ tone: 'success', msg: 'Delivery recorded!' });
+        setDeliveryFeedback({ tone: 'success', msg: t.customers.deliverySaved });
         queryClient.invalidateQueries({ queryKey: ['deliveries-checklist', farmId] });
         queryClient.invalidateQueries({ queryKey: ['customers', farmId] });
         queryClient.invalidateQueries({ queryKey: ['milk-supply-balance', farmId] });
@@ -206,7 +217,7 @@ export function CustomersPage() {
     onError: (err) => {
       setDeliveryFeedback({
         tone: 'error',
-        msg: err instanceof ApiClientError ? err.message : 'Could not record delivery.',
+        msg: err instanceof ApiClientError ? err.message : t.customers.deliveryError,
       });
     },
   });
@@ -268,7 +279,10 @@ export function CustomersPage() {
         entityId: editingCustomer?.id,
         baseVersion: editingCustomer?.version,
         payload: body,
-        label: isEdit ? `Update customer ${body.name}` : `Add customer ${body.name}`,
+        label: tFmt(
+          isEdit ? t.customers.syncLabelUpdateCustomer : t.customers.syncLabelAddCustomer,
+          { name: body.name },
+        ),
         onlineRequest: (entityId) =>
           editingCustomer
             ? apiRequest(`/farms/${farmId}/customers/${editingCustomer.id}`, {
@@ -329,7 +343,7 @@ export function CustomersPage() {
       if (outcome.queued) {
         setDeliveryFeedback({
           tone: 'info',
-          msg: 'Customer saved offline — will sync automatically when you are back online.',
+          msg: t.customers.customerSavedOffline,
         });
       } else {
         queryClient.invalidateQueries({ queryKey: ['customers', farmId] });
@@ -339,7 +353,7 @@ export function CustomersPage() {
       }
     },
     onError: (err) => {
-      setCustError(err instanceof ApiClientError ? err.message : 'Could not save customer.');
+      setCustError(err instanceof ApiClientError ? err.message : t.customers.customerSaveError);
     },
   });
 
@@ -361,7 +375,10 @@ export function CustomersPage() {
   const [payRef, setPayRef] = useState('');
   const [payDate, setPayDate] = useState(getNairobiTodayDate());
   const [payNotes, setPayNotes] = useState('');
-  const [payFeedback, setPayFeedback] = useState<{ tone: 'success' | 'info' | 'error'; msg: string } | null>(null);
+  const [payFeedback, setPayFeedback] = useState<{
+    tone: 'success' | 'info' | 'error';
+    msg: string;
+  } | null>(null);
 
   const recordPaymentMutation = useMutation({
     mutationFn: () => {
@@ -380,7 +397,10 @@ export function CustomersPage() {
         entityType: 'Payment',
         operation: 'CREATE',
         payload,
-        label: `Record KES ${amountNum} payment from ${cust?.name ?? 'customer'}`,
+        label: tFmt(t.customers.syncLabelPayment, {
+          amount: amountNum,
+          name: cust?.name ?? t.common.customer,
+        }),
         onlineRequest: (entityId) =>
           apiRequest(`/farms/${farmId}/payments`, {
             method: 'POST',
@@ -393,7 +413,7 @@ export function CustomersPage() {
             customerId: payCustomerId,
             customer: {
               id: payCustomerId,
-              name: cust?.name ?? 'Customer',
+              name: cust?.name ?? t.common.customer,
               phone: cust?.phone ?? '',
             },
             paymentDate: payDate,
@@ -406,7 +426,7 @@ export function CustomersPage() {
             voidedAt: null,
             recordedBy: {
               id: user?.id ?? 'local',
-              fullName: user?.fullName ?? 'You',
+              fullName: user?.fullName ?? t.common.you,
             },
             createdAt: new Date().toISOString(),
             _pendingSync: true,
@@ -434,10 +454,10 @@ export function CustomersPage() {
       if (outcome.queued) {
         setPayFeedback({
           tone: 'info',
-          msg: 'Payment saved offline — will sync & allocate automatically when back online.',
+          msg: t.customers.paymentSavedOffline,
         });
       } else {
-        setPayFeedback({ tone: 'success', msg: 'Payment recorded and allocated to deliveries!' });
+        setPayFeedback({ tone: 'success', msg: t.customers.paymentSaved });
         queryClient.invalidateQueries({ queryKey: ['payments', farmId] });
         queryClient.invalidateQueries({ queryKey: ['customers', farmId] });
         queryClient.invalidateQueries({ queryKey: ['deliveries-checklist', farmId] });
@@ -447,7 +467,7 @@ export function CustomersPage() {
     onError: (err) => {
       setPayFeedback({
         tone: 'error',
-        msg: err instanceof ApiClientError ? err.message : 'Could not record payment.',
+        msg: err instanceof ApiClientError ? err.message : t.customers.paymentError,
       });
     },
   });
@@ -460,7 +480,7 @@ export function CustomersPage() {
         operation: 'ARCHIVE',
         entityId: paymentId,
         payload: { reason },
-        label: `Void payment`,
+        label: t.customers.syncLabelVoidPayment,
         onlineRequest: () =>
           apiRequest(`/farms/${farmId}/payments/${paymentId}/void`, {
             method: 'POST',
@@ -484,7 +504,7 @@ export function CustomersPage() {
       if (outcome.queued) {
         setPayFeedback({
           tone: 'info',
-          msg: 'Payment void queued offline — will sync automatically when back online.',
+          msg: t.customers.paymentVoidOffline,
         });
       } else {
         queryClient.invalidateQueries({ queryKey: ['payments', farmId] });
@@ -500,15 +520,13 @@ export function CustomersPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Customers &amp; Deliveries</h1>
-          <p className="text-sm text-slate-600">
-            Track daily milk deliveries, customer supply agreements, and KES payments.
-          </p>
+          <h1 className="text-2xl font-extrabold text-slate-900">{t.customers.title}</h1>
+          <p className="text-sm text-slate-600">{t.customers.subtitle}</p>
         </div>
         {canManageCustomers && (
           <Button type="button" onClick={openAddCustomer}>
             <Plus className="h-5 w-5" />
-            Add Customer
+            {t.customers.addCustomer}
           </Button>
         )}
       </div>
@@ -524,7 +542,7 @@ export function CustomersPage() {
               : 'bg-white border border-slate-200 text-slate-700'
           }`}
         >
-          Daily Deliveries
+          {t.customers.tabDeliveries}
         </button>
         <button
           type="button"
@@ -535,7 +553,7 @@ export function CustomersPage() {
               : 'bg-white border border-slate-200 text-slate-700'
           }`}
         >
-          Customers ({customers.length})
+          {tFmt(t.customers.tabCustomers, { count: customers.length })}
         </button>
         {(canViewPayments || canCreatePayments) && (
           <button
@@ -547,7 +565,7 @@ export function CustomersPage() {
                 : 'bg-white border border-slate-200 text-slate-700'
             }`}
           >
-            Payments
+            {t.customers.tabPayments}
           </button>
         )}
       </div>
@@ -558,7 +576,7 @@ export function CustomersPage() {
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="w-full sm:w-56">
               <Input
-                label="Delivery Date"
+                label={t.customers.deliveryDateLabel}
                 type="date"
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
@@ -573,8 +591,12 @@ export function CustomersPage() {
           {checklistQuery.data && checklistQuery.data.supplyBalance.isSupplyShortage && (
             <AlertBanner
               tone="warning"
-              title="Customer commitments exceed available milk"
-              message={`Available for sale: ${formatLitres(checklistQuery.data.supplyBalance.availableForSaleLitres)} vs expected customer demand: ${formatLitres(checklistQuery.data.supplyBalance.totalCustomerDemandLitres)} (short by ${formatLitres(checklistQuery.data.supplyBalance.supplyShortageLitres)}).`}
+              title={t.customers.shortageTitle}
+              message={tFmt(t.customers.shortageMessage, {
+                available: formatLitres(checklistQuery.data.supplyBalance.availableForSaleLitres),
+                demand: formatLitres(checklistQuery.data.supplyBalance.totalCustomerDemandLitres),
+                shortage: formatLitres(checklistQuery.data.supplyBalance.supplyShortageLitres),
+              })}
             />
           )}
 
@@ -582,17 +604,17 @@ export function CustomersPage() {
             <div className="h-36 animate-pulse rounded-2xl bg-white border border-slate-200" />
           ) : checklistQuery.data?.checklist.length === 0 ? (
             <Card className="text-center py-8 space-y-2">
-              <p className="font-bold text-slate-900">No active milk customers yet</p>
+              <p className="font-bold text-slate-900">{t.customers.noActiveCustomers}</p>
               <p className="text-sm text-slate-600">
                 {canManageCustomers
-                  ? 'Add your regular milk buyers to log daily deliveries with 1 tap.'
-                  : 'Ask your farm owner to add customers so you can record daily deliveries.'}
+                  ? t.customers.noActiveCustomersOwner
+                  : t.customers.noActiveCustomersAssistant}
               </p>
               {canManageCustomers && (
                 <div className="pt-2">
                   <Button type="button" onClick={openAddCustomer}>
                     <Plus className="h-5 w-5" />
-                    Add First Customer
+                    {t.customers.addFirstCustomer}
                   </Button>
                 </div>
               )}
@@ -620,8 +642,12 @@ export function CustomersPage() {
 
                     <Badge tone={item.isFulfilled ? 'green' : 'amber'}>
                       {item.isFulfilled
-                        ? `Delivered ${formatLitres(item.deliveredTodayLitres)}`
-                        : `Expected ${formatLitres(item.expectedDailyLitres)}`}
+                        ? tFmt(t.customers.deliveredBadge, {
+                            litres: formatLitres(item.deliveredTodayLitres),
+                          })
+                        : tFmt(t.customers.expectedBadge, {
+                            litres: formatLitres(item.expectedDailyLitres),
+                          })}
                     </Badge>
                   </div>
 
@@ -642,7 +668,9 @@ export function CustomersPage() {
                           }}
                         >
                           <Check className="h-4 w-4" />
-                          Deliver {formatLitres(item.remainingLitres)}
+                          {tFmt(t.customers.deliverBtn, {
+                            litres: formatLitres(item.remainingLitres),
+                          })}
                         </Button>
                       )}
 
@@ -663,7 +691,7 @@ export function CustomersPage() {
                         }}
                       >
                         <Truck className="h-4 w-4" />
-                        Custom Qty
+                        {t.customers.customQtyBtn}
                       </Button>
                     </div>
                   )}
@@ -673,11 +701,11 @@ export function CustomersPage() {
                       {item.deliveries.map((d) => (
                         <div key={d.id} className="flex items-center justify-between gap-2">
                           <span>
-                            {formatLitres(d.quantityLitres)} ({formatKes(d.totalAmountKes)}) • by{' '}
-                            {d.recordedBy.fullName}
+                            {formatLitres(d.quantityLitres)} ({formatKes(d.totalAmountKes)}) •{' '}
+                            {tFmt(t.customers.deliveredBy, { name: d.recordedBy.fullName })}
                           </span>
                           <div className="flex items-center gap-1.5">
-                            {d._pendingSync && <Badge tone="amber">Pending Sync</Badge>}
+                            {d._pendingSync && <Badge tone="amber">{t.common.pendingSync}</Badge>}
                             <Badge
                               tone={
                                 d.paymentStatus === 'PAID'
@@ -687,7 +715,7 @@ export function CustomersPage() {
                                     : 'slate'
                               }
                             >
-                              {d.paymentStatus.replace('_', ' ')}
+                              {t.statuses.payment[d.paymentStatus]}
                             </Badge>
                           </div>
                         </div>
@@ -708,10 +736,8 @@ export function CustomersPage() {
             <div className="h-32 animate-pulse rounded-2xl bg-white border border-slate-200" />
           ) : customers.length === 0 ? (
             <Card className="text-center py-8 space-y-2">
-              <p className="font-bold text-slate-900">No customers registered</p>
-              <p className="text-sm text-slate-600">
-                Add customers with their agreed price per litre (KES) and daily quantity.
-              </p>
+              <p className="font-bold text-slate-900">{t.customers.noCustomersRegistered}</p>
+              <p className="text-sm text-slate-600">{t.customers.noCustomersHint}</p>
             </Card>
           ) : (
             customers.map((c) => (
@@ -722,8 +748,10 @@ export function CustomersPage() {
                     <div>
                       <div className="flex items-center gap-2">
                         <p className="font-bold text-slate-900">{c.name}</p>
-                        <Badge tone={c.status === 'ACTIVE' ? 'green' : 'slate'}>{c.status}</Badge>
-                        {c._pendingSync && <Badge tone="amber">Pending Sync</Badge>}
+                        <Badge tone={c.status === 'ACTIVE' ? 'green' : 'slate'}>
+                          {t.statuses.customer[c.status]}
+                        </Badge>
+                        {c._pendingSync && <Badge tone="amber">{t.common.pendingSync}</Badge>}
                       </div>
                       <p className="text-xs text-slate-600">
                         {c.phone}
@@ -734,7 +762,9 @@ export function CustomersPage() {
 
                   {c.balance && (
                     <div className="text-right">
-                      <p className="text-xs font-semibold text-slate-500">Outstanding Balance</p>
+                      <p className="text-xs font-semibold text-slate-500">
+                        {t.customers.outstandingBalance}
+                      </p>
                       <p
                         className={`text-lg font-extrabold ${
                           c.balance.outstandingBalanceKes > 0
@@ -750,13 +780,13 @@ export function CustomersPage() {
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-xl bg-[#f6f9f4] p-3 text-xs">
                   <div>
-                    <p className="text-slate-500">Agreed Price</p>
+                    <p className="text-slate-500">{t.customers.agreedPrice}</p>
                     <p className="font-bold text-slate-900">
                       {formatKes(c.agreedPricePerLitre)}/L
                     </p>
                   </div>
                   <div>
-                    <p className="text-slate-500">Daily Order</p>
+                    <p className="text-slate-500">{t.customers.dailyOrder}</p>
                     <p className="font-bold text-slate-900">
                       {formatLitres(c.expectedDailyLitres)}
                     </p>
@@ -764,13 +794,13 @@ export function CustomersPage() {
                   {c.balance && (
                     <>
                       <div>
-                        <p className="text-slate-500">Total Billed</p>
+                        <p className="text-slate-500">{t.customers.totalBilled}</p>
                         <p className="font-bold text-slate-900">
                           {formatKes(c.balance.totalBilledKes)}
                         </p>
                       </div>
                       <div>
-                        <p className="text-slate-500">Total Paid</p>
+                        <p className="text-slate-500">{t.customers.totalPaid}</p>
                         <p className="font-bold text-emerald-700">
                           {formatKes(c.balance.totalPaidKes)}
                         </p>
@@ -794,7 +824,7 @@ export function CustomersPage() {
                       }}
                     >
                       <Banknote className="h-4 w-4" />
-                      Record Payment
+                      {t.customers.recordPaymentBtn}
                     </Button>
                   )}
 
@@ -806,7 +836,7 @@ export function CustomersPage() {
                       onClick={() => setStatementCustomerId(c.id)}
                     >
                       <FileText className="h-4 w-4" />
-                      Statement
+                      {t.customers.statementBtn}
                     </Button>
                   )}
 
@@ -818,7 +848,7 @@ export function CustomersPage() {
                       onClick={() => openEditCustomer(c)}
                     >
                       <Edit3 className="h-4 w-4" />
-                      Edit
+                      {t.common.edit}
                     </Button>
                   )}
                 </div>
@@ -833,10 +863,10 @@ export function CustomersPage() {
         <div className="space-y-5">
           {canCreatePayments && (
             <Card className="border-2 border-[#1b6b3a]/20">
-              <h2 className="text-lg font-extrabold text-slate-900">Record Customer Payment</h2>
-              <p className="text-xs text-slate-600 mt-0.5">
-                Payments are automatically allocated to the customer&apos;s oldest unpaid deliveries.
-              </p>
+              <h2 className="text-lg font-extrabold text-slate-900">
+                {t.customers.recordPaymentTitle}
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">{t.customers.recordPaymentHint}</p>
 
               {payFeedback && (
                 <div className="mt-3">
@@ -853,8 +883,11 @@ export function CustomersPage() {
                 className="mt-4 space-y-4"
               >
                 <div className="space-y-1.5">
-                  <label htmlFor="pay-customer" className="block text-sm font-semibold text-slate-800">
-                    Customer
+                  <label
+                    htmlFor="pay-customer"
+                    className="block text-sm font-semibold text-slate-800"
+                  >
+                    {t.customers.customerLabel}
                   </label>
                   <select
                     id="pay-customer"
@@ -863,11 +896,13 @@ export function CustomersPage() {
                     required
                     className="w-full min-h-[48px] rounded-xl border-2 border-slate-200 bg-white px-3.5 text-base font-semibold text-slate-900 focus:border-[#1b6b3a] focus:outline-none"
                   >
-                    <option value="">Select customer...</option>
+                    <option value="">{t.customers.selectCustomerPlaceholder}</option>
                     {customers.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
-                        {c.balance ? ` (Owes ${formatKes(c.balance.outstandingBalanceKes)})` : ''}
+                        {c.balance
+                          ? ` ${tFmt(t.customers.owesAmount, { amount: formatKes(c.balance.outstandingBalanceKes) })}`
+                          : ''}
                       </option>
                     ))}
                   </select>
@@ -875,18 +910,18 @@ export function CustomersPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <Input
-                    label="Amount Received (KES)"
+                    label={t.customers.amountReceivedLabel}
                     type="number"
                     inputMode="decimal"
                     step="0.01"
                     min="1"
-                    placeholder="e.g. 1200"
+                    placeholder={t.customers.amountPlaceholder}
                     value={payAmount}
                     onChange={(e) => setPayAmount(e.target.value)}
                     required
                   />
                   <Input
-                    label="Payment Date"
+                    label={t.customers.paymentDateLabel}
                     type="date"
                     value={payDate}
                     onChange={(e) => setPayDate(e.target.value)}
@@ -895,7 +930,9 @@ export function CustomersPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <span className="block text-sm font-semibold text-slate-800">Payment Method</span>
+                  <span className="block text-sm font-semibold text-slate-800">
+                    {t.customers.paymentMethodLabel}
+                  </span>
                   <div className="grid grid-cols-4 gap-2">
                     {(['MPESA', 'CASH', 'BANK', 'OTHER'] as PaymentMethod[]).map((m) => (
                       <button
@@ -908,7 +945,7 @@ export function CustomersPage() {
                             : 'border-slate-200 bg-white text-slate-700'
                         }`}
                       >
-                        {m === 'MPESA' ? 'M-Pesa' : m.charAt(0) + m.slice(1).toLowerCase()}
+                        {t.statuses.paymentMethod[m]}
                       </button>
                     ))}
                   </div>
@@ -916,21 +953,21 @@ export function CustomersPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <Input
-                    label="Reference / M-Pesa Code (Optional)"
-                    placeholder="e.g. SJK82X9Q1P"
+                    label={t.customers.referenceLabel}
+                    placeholder={t.customers.referencePlaceholder}
                     value={payRef}
                     onChange={(e) => setPayRef(e.target.value.toUpperCase())}
                   />
                   <Input
-                    label="Notes (Optional)"
-                    placeholder="e.g. Weekly settlement"
+                    label={t.customers.notesOptionalLabel}
+                    placeholder={t.customers.paymentNotesPlaceholder}
                     value={payNotes}
                     onChange={(e) => setPayNotes(e.target.value)}
                   />
                 </div>
 
                 <Button type="submit" loading={recordPaymentMutation.isPending} className="w-full">
-                  Save Payment
+                  {t.customers.savePaymentBtn}
                 </Button>
               </form>
             </Card>
@@ -938,27 +975,35 @@ export function CustomersPage() {
 
           {canViewPayments && (
             <Card>
-              <h2 className="text-base font-bold text-slate-900 mb-3">Payment History</h2>
+              <h2 className="text-base font-bold text-slate-900 mb-3">
+                {t.customers.paymentHistoryTitle}
+              </h2>
               {paymentsQuery.isLoading ? (
-                <p className="text-sm text-slate-500">Loading payments...</p>
+                <p className="text-sm text-slate-500">{t.customers.loadingPayments}</p>
               ) : paymentsQuery.data?.payments.length === 0 ? (
-                <p className="text-sm text-slate-500">No payments recorded yet.</p>
+                <p className="text-sm text-slate-500">{t.customers.noPayments}</p>
               ) : (
                 <div className="divide-y divide-slate-100">
                   {paymentsQuery.data?.payments.map((p) => (
-                    <div key={p.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div
+                      key={p.id}
+                      className="py-3 flex flex-wrap items-center justify-between gap-3"
+                    >
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-extrabold text-emerald-700">
                             {formatKes(p.amountKes)}
                           </span>
-                          <Badge tone="blue">{p.method === 'MPESA' ? 'M-Pesa' : p.method}</Badge>
+                          <Badge tone="blue">{t.statuses.paymentMethod[p.method]}</Badge>
                           <span className="font-semibold text-slate-900">{p.customer.name}</span>
-                          {p._pendingSync && <Badge tone="amber">Pending Sync</Badge>}
+                          {p._pendingSync && <Badge tone="amber">{t.common.pendingSync}</Badge>}
                         </div>
                         <p className="text-xs text-slate-500 mt-0.5">
-                          {formatNairobiDate(p.paymentDate)} • Recorded by {p.recordedBy.fullName}
-                          {p.referenceCode ? ` • Ref: ${p.referenceCode}` : ''}
+                          {formatNairobiDate(p.paymentDate, locale)} •{' '}
+                          {tFmt(t.customers.recordedBy, { name: p.recordedBy.fullName })}
+                          {p.referenceCode
+                            ? ` • ${tFmt(t.customers.refPrefix, { ref: p.referenceCode })}`
+                            : ''}
                         </p>
                       </div>
 
@@ -969,14 +1014,17 @@ export function CustomersPage() {
                           variant="ghost"
                           onClick={() => {
                             const reason = window.prompt(
-                              `Enter reason for voiding ${formatKes(p.amountKes)} from ${p.customer.name}:`,
+                              tFmt(t.customers.voidPrompt, {
+                                amount: formatKes(p.amountKes),
+                                name: p.customer.name,
+                              }),
                             );
                             if (reason && reason.trim().length >= 3) {
                               voidPaymentMutation.mutate({ paymentId: p.id, reason: reason.trim() });
                             }
                           }}
                         >
-                          Void
+                          {t.customers.voidBtn}
                         </Button>
                       )}
                     </div>
@@ -994,11 +1042,11 @@ export function CustomersPage() {
           <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white p-5 safe-bottom">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h2 className="text-lg font-extrabold text-slate-900">
-                Deliver Milk to {customDeliveryCust.name}
+                {tFmt(t.customers.customDeliveryModalTitle, { name: customDeliveryCust.name })}
               </h2>
               <button
                 type="button"
-                aria-label="Close"
+                aria-label={t.common.close}
                 onClick={() => setCustomDeliveryCust(null)}
                 className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
               >
@@ -1018,7 +1066,7 @@ export function CustomersPage() {
               className="mt-4 space-y-4"
             >
               <Input
-                label="Quantity Delivered (Litres)"
+                label={t.customers.qtyDeliveredLabel}
                 type="number"
                 inputMode="decimal"
                 step="0.1"
@@ -1028,8 +1076,8 @@ export function CustomersPage() {
                 required
               />
               <Input
-                label="Notes (Optional)"
-                placeholder="e.g. Delivered in morning"
+                label={t.customers.notesOptionalLabel}
+                placeholder={t.customers.deliveryNotesPlaceholder}
                 value={customNotes}
                 onChange={(e) => setCustomNotes(e.target.value)}
               />
@@ -1040,10 +1088,14 @@ export function CustomersPage() {
                   className="flex-1"
                   onClick={() => setCustomDeliveryCust(null)}
                 >
-                  Cancel
+                  {t.common.cancel}
                 </Button>
-                <Button type="submit" loading={createDeliveryMutation.isPending} className="flex-1">
-                  Save Delivery
+                <Button
+                  type="submit"
+                  loading={createDeliveryMutation.isPending}
+                  className="flex-1"
+                >
+                  {t.customers.saveDeliveryBtn}
                 </Button>
               </div>
             </form>
@@ -1057,11 +1109,13 @@ export function CustomersPage() {
           <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-white p-5 max-h-[92vh] overflow-y-auto safe-bottom">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h2 className="text-lg font-extrabold text-slate-900">
-                {editingCustomer ? `Edit ${editingCustomer.name}` : 'Add Customer'}
+                {editingCustomer
+                  ? tFmt(t.customers.editCustomerModalTitle, { name: editingCustomer.name })
+                  : t.customers.addCustomer}
               </h2>
               <button
                 type="button"
-                aria-label="Close"
+                aria-label={t.common.close}
                 onClick={() => setCustomerModalOpen(false)}
                 className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
               >
@@ -1084,15 +1138,15 @@ export function CustomersPage() {
               className="mt-4 space-y-4"
             >
               <Input
-                label="Customer Name"
-                placeholder="e.g. Mama Njeri Shop"
+                label={t.customers.customerNameLabel}
+                placeholder={t.customers.customerNamePlaceholder}
                 value={custName}
                 onChange={(e) => setCustName(e.target.value)}
                 required
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <Input
-                  label="Phone Number (Kenya)"
+                  label={t.customers.phoneLabel}
                   type="tel"
                   placeholder="0712 345 678"
                   value={custPhone}
@@ -1100,15 +1154,15 @@ export function CustomersPage() {
                   required
                 />
                 <Input
-                  label="Location (Optional)"
-                  placeholder="e.g. Limuru Town"
+                  label={t.customers.locationOptionalLabel}
+                  placeholder={t.customers.locationPlaceholder}
                   value={custLocation}
                   onChange={(e) => setCustLocation(e.target.value)}
                 />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <Input
-                  label="Agreed Price per Litre (KES)"
+                  label={t.customers.agreedPriceLabel}
                   type="number"
                   step="0.5"
                   min="1"
@@ -1117,7 +1171,7 @@ export function CustomersPage() {
                   required
                 />
                 <Input
-                  label="Expected Daily Quantity (Litres)"
+                  label={t.customers.expectedDailyLabel}
                   type="number"
                   step="0.5"
                   min="0"
@@ -1129,8 +1183,11 @@ export function CustomersPage() {
 
               {editingCustomer && (
                 <div className="space-y-1.5">
-                  <label htmlFor="cust-status" className="block text-sm font-semibold text-slate-800">
-                    Status
+                  <label
+                    htmlFor="cust-status"
+                    className="block text-sm font-semibold text-slate-800"
+                  >
+                    {t.customers.statusLabel}
                   </label>
                   <select
                     id="cust-status"
@@ -1138,16 +1195,16 @@ export function CustomersPage() {
                     onChange={(e) => setCustStatus(e.target.value as CustomerStatus)}
                     className="w-full min-h-[48px] rounded-xl border-2 border-slate-200 bg-white px-3.5 text-base font-medium"
                   >
-                    <option value="ACTIVE">Active</option>
-                    <option value="PAUSED">Paused</option>
-                    <option value="INACTIVE">Inactive</option>
+                    <option value="ACTIVE">{t.statuses.customer.ACTIVE}</option>
+                    <option value="PAUSED">{t.statuses.customer.PAUSED}</option>
+                    <option value="INACTIVE">{t.statuses.customer.INACTIVE}</option>
                   </select>
                 </div>
               )}
 
               <Input
-                label="Supply Agreement Notes (Optional)"
-                placeholder="e.g. Pays every Friday via M-Pesa"
+                label={t.customers.agreementNotesLabel}
+                placeholder={t.customers.agreementNotesPlaceholder}
                 value={custNotes}
                 onChange={(e) => setCustNotes(e.target.value)}
               />
@@ -1159,10 +1216,10 @@ export function CustomersPage() {
                   className="flex-1"
                   onClick={() => setCustomerModalOpen(false)}
                 >
-                  Cancel
+                  {t.common.cancel}
                 </Button>
                 <Button type="submit" loading={saveCustomerMutation.isPending} className="flex-1">
-                  {editingCustomer ? 'Save Changes' : 'Add Customer'}
+                  {editingCustomer ? t.common.saveChanges : t.customers.addCustomer}
                 </Button>
               </div>
             </form>
@@ -1175,10 +1232,12 @@ export function CustomersPage() {
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
           <div className="w-full sm:max-w-xl rounded-t-3xl sm:rounded-2xl bg-white p-5 max-h-[90vh] overflow-y-auto safe-bottom">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h2 className="text-lg font-extrabold text-slate-900">Customer Account Statement</h2>
+              <h2 className="text-lg font-extrabold text-slate-900">
+                {t.customers.statementModalTitle}
+              </h2>
               <button
                 type="button"
-                aria-label="Close statement"
+                aria-label={t.customers.closeStatementAria}
                 onClick={() => setStatementCustomerId(null)}
                 className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
               >
@@ -1187,7 +1246,7 @@ export function CustomersPage() {
             </div>
 
             {statementQuery.isLoading ? (
-              <p className="py-6 text-sm text-slate-500">Loading statement...</p>
+              <p className="py-6 text-sm text-slate-500">{t.customers.loadingStatement}</p>
             ) : statementQuery.data ? (
               <div className="mt-4 space-y-4">
                 <div className="rounded-xl bg-[#f6f9f4] p-4 flex flex-wrap items-center justify-between gap-3">
@@ -1196,7 +1255,7 @@ export function CustomersPage() {
                     <p className="text-xs text-slate-600">{statementQuery.data.customer.phone}</p>
                   </div>
                   <div className="text-right">
-                    <p className="text-xs text-slate-500">Current Balance Owed</p>
+                    <p className="text-xs text-slate-500">{t.customers.currentBalanceOwed}</p>
                     <p className="text-xl font-extrabold text-[#1b6b3a]">
                       {formatKes(statementQuery.data.summary.outstandingBalanceKes)}
                     </p>
@@ -1204,17 +1263,20 @@ export function CustomersPage() {
                 </div>
 
                 {statementQuery.data.lines.length === 0 ? (
-                  <p className="text-sm text-slate-500">No deliveries or payments yet.</p>
+                  <p className="text-sm text-slate-500">{t.customers.noStatementLines}</p>
                 ) : (
                   <div className="divide-y divide-slate-100">
                     {statementQuery.data.lines.map((line) => (
-                      <div key={line.id} className="py-2.5 flex items-center justify-between gap-3">
+                      <div
+                        key={line.id}
+                        className="py-2.5 flex items-center justify-between gap-3"
+                      >
                         <div className="min-w-0">
                           <p className="text-sm font-semibold text-slate-900">
                             {line.description}
                           </p>
                           <p className="text-xs text-slate-500">
-                            {formatNairobiDate(line.date)}
+                            {formatNairobiDate(line.date, locale)}
                             {line.reference ? ` • ${line.reference}` : ''}
                           </p>
                         </div>
@@ -1229,7 +1291,9 @@ export function CustomersPage() {
                               : `+ ${formatKes(line.debitKes)}`}
                           </p>
                           <p className="text-[11px] text-slate-500">
-                            Bal: {formatKes(line.runningBalanceKes)}
+                            {tFmt(t.customers.balPrefix, {
+                              amount: formatKes(line.runningBalanceKes),
+                            })}
                           </p>
                         </div>
                       </div>

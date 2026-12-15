@@ -2,7 +2,9 @@ import React, { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppShell } from './components/AppShell';
+import { useT } from './i18n/translations';
 import { tryRefreshSession } from './lib/apiClient';
+import { flushPendingLocaleSync } from './lib/localeSync';
 import { syncFarmNow } from './lib/syncEngine';
 import { CowsPage } from './pages/CowsPage';
 import { CreateFarmPage } from './pages/CreateFarmPage';
@@ -31,6 +33,7 @@ const queryClient = new QueryClient({
 });
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
+  const t = useT();
   const accessToken = useAuthStore((s) => s.accessToken);
   const isOfflineSession = useAuthStore((s) => s.isOfflineSession);
   const isBootstrapping = useAuthStore((s) => s.isBootstrapping);
@@ -40,7 +43,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
       <div className="min-h-screen flex items-center justify-center bg-[#f6f9f4]">
         <div className="text-center space-y-2">
           <img src="/icon.svg" alt="Moo Farm" className="mx-auto h-12 w-12 rounded-2xl" />
-          <p className="text-sm font-semibold text-slate-600">Loading Moo Farm...</p>
+          <p className="text-sm font-semibold text-slate-600">{t.auth.loadingApp}</p>
         </div>
       </div>
     );
@@ -54,6 +57,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
 }
 
 function RequireFarm({ children }: { children: React.ReactNode }) {
+  const t = useT();
   const memberships = useAuthStore((s) => s.memberships);
   const user = useAuthStore((s) => s.user);
 
@@ -64,10 +68,8 @@ function RequireFarm({ children }: { children: React.ReactNode }) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#f6f9f4] p-4">
         <div className="max-w-md rounded-2xl bg-white p-6 border border-slate-200 text-center space-y-2">
-          <h1 className="text-lg font-bold text-slate-900">No Active Farm Access</h1>
-          <p className="text-sm text-slate-600">
-            Your access may have been suspended or you have not been assigned to a farm yet. Please contact your farm owner.
-          </p>
+          <h1 className="text-lg font-bold text-slate-900">{t.auth.noActiveFarmAccessTitle}</h1>
+          <p className="text-sm text-slate-600">{t.auth.noActiveFarmAccessBody}</p>
         </div>
       </div>
     );
@@ -77,6 +79,7 @@ function RequireFarm({ children }: { children: React.ReactNode }) {
 }
 
 export function App() {
+  const t = useT();
   const setOnline = useAuthStore((s) => s.setOnline);
   const setBootstrapping = useAuthStore((s) => s.setBootstrapping);
   const activeFarmId = useAuthStore((s) => s.activeFarmId);
@@ -92,6 +95,7 @@ export function App() {
       if (farmId && (token || offlineSess)) {
         void syncFarmNow(farmId, queryClient);
       }
+      void flushPendingLocaleSync();
     };
     const handleOffline = () => setOnline(false);
 
@@ -113,6 +117,9 @@ export function App() {
     void useSyncStore.getState().refreshOutbox(activeFarmId);
     if (activeFarmId && isOnline && (accessToken || isOfflineSession)) {
       void syncFarmNow(activeFarmId, queryClient);
+    }
+    if (isOnline && accessToken) {
+      void flushPendingLocaleSync();
     }
   }, [activeFarmId, isOnline, accessToken, isOfflineSession]);
 
@@ -164,9 +171,9 @@ export function App() {
               path="/health"
               element={
                 <UpcomingModulePage
-                  title="Animal Health & Check-Ins"
-                  phase="Phase 3 — Health & Farm Monitoring"
-                  description="Daily cow mood check-ins, vaccinations, illness logs, and milk withdrawal tracking."
+                  title={t.upcoming.healthTitle}
+                  phase={t.upcoming.healthPhase}
+                  description={t.upcoming.healthDesc}
                   requiredPermission="health.view"
                 />
               }
@@ -175,9 +182,9 @@ export function App() {
               path="/expenses"
               element={
                 <UpcomingModulePage
-                  title="Expenses & Finances"
-                  phase="Phase 3 — Health & Farm Monitoring"
-                  description="Track farm expenses, milk revenue, cash flow, and cost per litre in KES."
+                  title={t.upcoming.expensesTitle}
+                  phase={t.upcoming.expensesPhase}
+                  description={t.upcoming.expensesDesc}
                   requiredPermission="expenses.view"
                 />
               }
@@ -186,9 +193,9 @@ export function App() {
               path="/feed"
               element={
                 <UpcomingModulePage
-                  title="Feed Management"
-                  phase="Phase 4 — Analytics & Farm Operations"
-                  description="Track daily feeding logs, feed stock inventory, and low-stock alerts."
+                  title={t.upcoming.feedTitle}
+                  phase={t.upcoming.feedPhase}
+                  description={t.upcoming.feedDesc}
                   requiredPermission="feed.view"
                 />
               }
@@ -197,9 +204,9 @@ export function App() {
               path="/reports"
               element={
                 <UpcomingModulePage
-                  title="Reports & Exports"
-                  phase="Phase 4 & 6 — Analytics & Exports"
-                  description="Generate milk, customer, financial, and health reports with PDF and Excel export."
+                  title={t.upcoming.reportsTitle}
+                  phase={t.upcoming.reportsPhase}
+                  description={t.upcoming.reportsDesc}
                   requiredPermission="reports.view"
                 />
               }

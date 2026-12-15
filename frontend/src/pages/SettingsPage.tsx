@@ -3,9 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Check, Copy, Plus, Shield, Trash2, UserPlus } from 'lucide-react';
 import { AlertBanner, Badge, Button, Card, InitialsAvatar, Input } from '../components/ui';
-import { useT } from '../i18n/translations';
+import { getTranslations, tFmt, useT } from '../i18n/translations';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
 import { formatActionLabel, formatNairobiDateTime } from '../lib/formatters';
+import { updatePreferredLocale } from '../lib/localeSync';
 import { useAuthStore } from '../stores/authStore';
 import {
   AuditLogItem,
@@ -13,6 +14,7 @@ import {
   FarmInvitationItem,
   FarmMemberItem,
   FarmMembership,
+  LocaleCode,
 } from '../types/api';
 
 type TabKey = 'farm' | 'team' | 'audit' | 'account';
@@ -24,7 +26,6 @@ export function SettingsPage() {
 
   const user = useAuthStore((s) => s.user);
   const locale = useAuthStore((s) => s.locale);
-  const setLocale = useAuthStore((s) => s.setLocale);
   const configurablePermissions = useAuthStore((s) => s.configurablePermissions);
   const updateMemberships = useAuthStore((s) => s.updateMemberships);
   const activeMembership = useAuthStore((s) => s.getActiveMembership());
@@ -59,9 +60,10 @@ export function SettingsPage() {
   const [baselineDays, setBaselineDays] = useState(
     String(activeMembership?.farm.milkDropBaselineDays ?? 7),
   );
-  const [farmFeedback, setFarmFeedback] = useState<{ tone: 'success' | 'error'; msg: string } | null>(
-    null,
-  );
+  const [farmFeedback, setFarmFeedback] = useState<{
+    tone: 'success' | 'error';
+    msg: string;
+  } | null>(null);
 
   const updateFarmMutation = useMutation({
     mutationFn: () =>
@@ -78,15 +80,44 @@ export function SettingsPage() {
       const list = await apiRequest<{ farms: FarmMembership[] }>('/farms');
       updateMemberships(list.farms);
       queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
-      setFarmFeedback({ tone: 'success', msg: 'Farm settings saved.' });
+      setFarmFeedback({ tone: 'success', msg: t.settings.farmSaved });
     },
     onError: (err) => {
       setFarmFeedback({
         tone: 'error',
-        msg: err instanceof ApiClientError ? err.message : 'Failed to update farm settings.',
+        msg: err instanceof ApiClientError ? err.message : t.settings.farmSaveError,
       });
     },
   });
+
+  // Language preference sync to PATCH /auth/me
+  const [isUpdatingLocale, setIsUpdatingLocale] = useState(false);
+  const [localeFeedback, setLocaleFeedback] = useState<{
+    tone: 'success' | 'info' | 'error';
+    msg: string;
+  } | null>(null);
+
+  async function handleLocaleChange(nextLocale: LocaleCode) {
+    if (nextLocale === locale && !localeFeedback) return;
+    setLocaleFeedback(null);
+    setIsUpdatingLocale(true);
+    try {
+      const result = await updatePreferredLocale(nextLocale);
+      const nextT = getTranslations(nextLocale);
+      if (result.synced) {
+        setLocaleFeedback({ tone: 'success', msg: nextT.settings.localeSaved });
+      } else if (result.queuedOffline) {
+        setLocaleFeedback({ tone: 'info', msg: nextT.settings.localeSavedOffline });
+      } else if (result.error) {
+        setLocaleFeedback({
+          tone: 'error',
+          msg: `${nextT.settings.localeSaveError} (${result.error})`,
+        });
+      }
+    } finally {
+      setIsUpdatingLocale(false);
+    }
+  }
 
   // Team & Invitations Queries
   const membersQuery = useQuery({
@@ -104,7 +135,8 @@ export function SettingsPage() {
 
   const auditQuery = useQuery({
     queryKey: ['farm-audit', farmId],
-    queryFn: () => apiRequest<{ auditLogs: AuditLogItem[] }>(`/farms/${farmId}/audit-logs?limit=40`),
+    queryFn: () =>
+      apiRequest<{ auditLogs: AuditLogItem[] }>(`/farms/${farmId}/audit-logs?limit=40`),
     enabled: Boolean(farmId) && canViewAudit && activeTab === 'audit',
   });
 
@@ -118,14 +150,17 @@ export function SettingsPage() {
 
   const createInviteMutation = useMutation({
     mutationFn: () =>
-      apiRequest<{ invitation: CreatedInvitationResponse }>(`/farms/${farmId}/members/invitations`, {
-        method: 'POST',
-        body: {
-          phone: invitePhone,
-          inviteeName: inviteName.trim() || undefined,
-          grantedPermissions: invitePerms,
+      apiRequest<{ invitation: CreatedInvitationResponse }>(
+        `/farms/${farmId}/members/invitations`,
+        {
+          method: 'POST',
+          body: {
+            phone: invitePhone,
+            inviteeName: inviteName.trim() || undefined,
+            grantedPermissions: invitePerms,
+          },
         },
-      }),
+      ),
     onSuccess: (res) => {
       setCreatedInvite(res.invitation);
       setInvitePhone('');
@@ -136,7 +171,7 @@ export function SettingsPage() {
       queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
     },
     onError: (err) => {
-      setInviteError(err instanceof ApiClientError ? err.message : 'Failed to create invitation.');
+      setInviteError(err instanceof ApiClientError ? err.message : t.settings.inviteError);
     },
   });
 
@@ -204,12 +239,18 @@ export function SettingsPage() {
     { key: 'account', label: t.settings.accountTab, visible: true },
   ];
 
+  const activeRoleLabel = activeMembership
+    ? activeMembership.role.code === 'FARM_OWNER'
+      ? t.roles.FARM_OWNER
+      : t.roles.FARM_ASSISTANT
+    : '';
+
   return (
     <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-extrabold text-slate-900">{t.settings.title}</h1>
         <p className="text-sm text-slate-600">
-          {activeMembership?.farm.name} • {activeMembership?.role.name}
+          {activeMembership?.farm.name} • {activeRoleLabel}
         </p>
       </div>
 
@@ -237,10 +278,8 @@ export function SettingsPage() {
       {activeTab === 'farm' && canManageFarm && (
         <div className="space-y-4">
           <Card>
-            <h2 className="text-lg font-bold text-slate-900">Farm Details & Alert Thresholds</h2>
-            <p className="text-sm text-slate-500 mt-0.5">
-              Timezone: Africa/Nairobi • Currency: KES
-            </p>
+            <h2 className="text-lg font-bold text-slate-900">{t.settings.farmDetailsTitle}</h2>
+            <p className="text-sm text-slate-500 mt-0.5">{t.settings.timezoneCurrency}</p>
 
             {farmFeedback && (
               <div className="mt-4">
@@ -257,42 +296,42 @@ export function SettingsPage() {
               className="mt-4 space-y-4"
             >
               <Input
-                label="Farm Name"
+                label={t.settings.farmNameLabel}
                 value={farmName}
                 onChange={(e) => setFarmName(e.target.value)}
                 required
               />
 
               <Input
-                label="Location"
+                label={t.settings.locationLabel}
                 value={farmLocation}
                 onChange={(e) => setFarmLocation(e.target.value)}
-                placeholder="e.g. Kiambu County"
+                placeholder={t.settings.locationPlaceholder}
               />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <Input
-                  label="Milk Drop Alert Threshold (%)"
+                  label={t.settings.dropThresholdLabel}
                   type="number"
                   min={5}
                   max={80}
                   value={dropThreshold}
                   onChange={(e) => setDropThreshold(e.target.value)}
-                  hint="Alert when daily milk drops by this % below baseline."
+                  hint={t.settings.dropThresholdHint}
                 />
                 <Input
-                  label="Baseline History (Days)"
+                  label={t.settings.baselineDaysLabel}
                   type="number"
                   min={3}
                   max={30}
                   value={baselineDays}
                   onChange={(e) => setBaselineDays(e.target.value)}
-                  hint="Rolling days used to calculate normal cow output."
+                  hint={t.settings.baselineDaysHint}
                 />
               </div>
 
               <Button type="submit" loading={updateFarmMutation.isPending}>
-                Save Farm Settings
+                {t.settings.saveFarmBtn}
               </Button>
             </form>
           </Card>
@@ -300,17 +339,15 @@ export function SettingsPage() {
           <Card>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="font-bold text-slate-900">Multi-Farm Management</h3>
-                <p className="text-sm text-slate-600">
-                  Manage additional dairy farms from the same account.
-                </p>
+                <h3 className="font-bold text-slate-900">{t.settings.multiFarmTitle}</h3>
+                <p className="text-sm text-slate-600">{t.settings.multiFarmDesc}</p>
               </div>
               <Link
                 to="/create-farm"
                 className="inline-flex items-center gap-2 rounded-xl bg-[#e6f2ea] px-4 py-2.5 text-sm font-bold text-[#14532d]"
               >
                 <Plus className="h-4 w-4" />
-                Add Another Farm
+                {t.settings.addAnotherFarm}
               </Link>
             </div>
           </Card>
@@ -324,10 +361,12 @@ export function SettingsPage() {
           <Card>
             <div className="flex items-center gap-2 mb-1">
               <UserPlus className="h-5 w-5 text-[#1b6b3a]" />
-              <h2 className="text-lg font-bold text-slate-900">Invite a Farm Assistant</h2>
+              <h2 className="text-lg font-bold text-slate-900">{t.settings.inviteTitle}</h2>
             </div>
             <p className="text-sm text-slate-600">
-              Assistants sign in with their <strong>phone number</strong> and a one-time invite code (no email required).
+              {t.settings.inviteDescPrefix}
+              <strong>{t.settings.inviteDescPhone}</strong>
+              {t.settings.inviteDescSuffix}
             </p>
 
             {inviteError && (
@@ -339,10 +378,12 @@ export function SettingsPage() {
             {createdInvite && (
               <div className="mt-4 rounded-2xl border-2 border-emerald-300 bg-emerald-50 p-4 space-y-2">
                 <p className="text-sm font-bold text-emerald-900">
-                  Invitation ready for {createdInvite.inviteeName || createdInvite.phone}!
+                  {tFmt(t.settings.inviteReady, {
+                    name: createdInvite.inviteeName || createdInvite.phone,
+                  })}
                 </p>
                 <p className="text-xs text-emerald-800">
-                  Share this invite code with your assistant. They will enter their phone number ({createdInvite.phone}) and this code on the Join Farm screen:
+                  {tFmt(t.settings.inviteShareHint, { phone: createdInvite.phone })}
                 </p>
                 <div className="flex items-center justify-between gap-3 rounded-xl bg-white px-4 py-3 border border-emerald-200">
                   <span className="font-mono text-2xl font-extrabold tracking-widest text-[#1b6b3a]">
@@ -355,11 +396,13 @@ export function SettingsPage() {
                     onClick={() => handleCopyInviteCode(createdInvite.inviteCode)}
                   >
                     {copiedCode ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                    {copiedCode ? 'Copied' : 'Copy'}
+                    {copiedCode ? t.settings.copied : t.settings.copy}
                   </Button>
                 </div>
                 <p className="text-xs text-emerald-700">
-                  Expires {formatNairobiDateTime(createdInvite.expiresAt)}.
+                  {tFmt(t.settings.expiresAt, {
+                    date: formatNairobiDateTime(createdInvite.expiresAt, locale),
+                  })}
                 </p>
               </div>
             )}
@@ -374,7 +417,7 @@ export function SettingsPage() {
             >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <Input
-                  label="Assistant Phone Number (Kenya)"
+                  label={t.settings.assistantPhoneLabel}
                   type="tel"
                   placeholder="0712 345 678"
                   value={invitePhone}
@@ -382,8 +425,8 @@ export function SettingsPage() {
                   required
                 />
                 <Input
-                  label="Assistant Name (Optional)"
-                  placeholder="e.g. Peter Kamau"
+                  label={t.settings.assistantNameLabel}
+                  placeholder={t.settings.assistantNamePlaceholder}
                   value={inviteName}
                   onChange={(e) => setInviteName(e.target.value)}
                 />
@@ -392,7 +435,7 @@ export function SettingsPage() {
               {configurablePermissions.length > 0 && (
                 <div className="space-y-2">
                   <p className="text-sm font-semibold text-slate-800">
-                    Optional Extra Permissions (Owner-Controlled)
+                    {t.settings.extraPermsLabel}
                   </p>
                   <div className="space-y-2">
                     {configurablePermissions.map((perm) => {
@@ -424,16 +467,16 @@ export function SettingsPage() {
               )}
 
               <Button type="submit" loading={createInviteMutation.isPending}>
-                Generate Invite Code
+                {t.settings.generateInviteBtn}
               </Button>
             </form>
           </Card>
 
           {/* Active Members List */}
           <Card>
-            <h2 className="text-lg font-bold text-slate-900 mb-3">Farm Team</h2>
+            <h2 className="text-lg font-bold text-slate-900 mb-3">{t.settings.farmTeamTitle}</h2>
             {membersQuery.isLoading ? (
-              <p className="text-sm text-slate-500">Loading team members...</p>
+              <p className="text-sm text-slate-500">{t.settings.loadingTeam}</p>
             ) : (
               <div className="space-y-4">
                 {membersQuery.data?.members.map((member) => {
@@ -456,9 +499,11 @@ export function SettingsPage() {
                         </div>
 
                         <div className="flex items-center gap-2">
-                          <Badge tone={isAssistant ? 'amber' : 'green'}>{member.role.name}</Badge>
+                          <Badge tone={isAssistant ? 'amber' : 'green'}>
+                            {isAssistant ? t.roles.FARM_ASSISTANT : t.roles.FARM_OWNER}
+                          </Badge>
                           <Badge tone={member.status === 'ACTIVE' ? 'green' : 'red'}>
-                            {member.status}
+                            {t.statuses.member[member.status]}
                           </Badge>
                         </div>
                       </div>
@@ -467,7 +512,7 @@ export function SettingsPage() {
                         <div className="pt-3 border-t border-slate-100 space-y-3">
                           <div className="space-y-2">
                             <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                              Configurable Permissions
+                              {t.settings.configurablePermsLabel}
                             </p>
                             <div className="flex flex-wrap gap-2">
                               {configurablePermissions.map((perm) => {
@@ -490,7 +535,7 @@ export function SettingsPage() {
                                         : 'border-slate-200 bg-white text-slate-600'
                                     }`}
                                   >
-                                    {enabled ? 'Allowed: ' : 'Off: '}
+                                    {enabled ? t.settings.allowedPrefix : t.settings.offPrefix}
                                     {perm.key}
                                   </button>
                                 );
@@ -512,7 +557,7 @@ export function SettingsPage() {
                                   })
                                 }
                               >
-                                Suspend Access
+                                {t.settings.suspendAccess}
                               </Button>
                             ) : (
                               <Button
@@ -527,7 +572,7 @@ export function SettingsPage() {
                                   })
                                 }
                               >
-                                Reactivate Access
+                                {t.settings.reactivateAccess}
                               </Button>
                             )}
                           </div>
@@ -542,22 +587,29 @@ export function SettingsPage() {
 
           {/* Pending Invitations */}
           <Card>
-            <h2 className="text-lg font-bold text-slate-900 mb-3">Invitations</h2>
+            <h2 className="text-lg font-bold text-slate-900 mb-3">
+              {t.settings.invitationsTitle}
+            </h2>
             {invitationsQuery.isLoading ? (
-              <p className="text-sm text-slate-500">Loading invitations...</p>
+              <p className="text-sm text-slate-500">{t.settings.loadingInvitations}</p>
             ) : invitationsQuery.data?.invitations.length === 0 ? (
-              <p className="text-sm text-slate-500">No invitations sent yet.</p>
+              <p className="text-sm text-slate-500">{t.settings.noInvitations}</p>
             ) : (
               <div className="divide-y divide-slate-100">
                 {invitationsQuery.data?.invitations.map((inv) => (
-                  <div key={inv.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div
+                    key={inv.id}
+                    className="py-3 flex flex-wrap items-center justify-between gap-3"
+                  >
                     <div>
                       <p className="font-semibold text-slate-900">
                         {inv.inviteeName || inv.phone}{' '}
                         <span className="text-xs font-normal text-slate-500">({inv.phone})</span>
                       </p>
                       <p className="text-xs text-slate-500">
-                        Expires {formatNairobiDateTime(inv.expiresAt)}
+                        {tFmt(t.settings.expiresAt, {
+                          date: formatNairobiDateTime(inv.expiresAt, locale),
+                        })}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -570,14 +622,14 @@ export function SettingsPage() {
                               : 'slate'
                         }
                       >
-                        {inv.status}
+                        {t.statuses.invitation[inv.status]}
                       </Badge>
                       {inv.status === 'PENDING' && (
                         <button
                           type="button"
                           onClick={() => revokeInviteMutation.mutate(inv.id)}
                           className="rounded-lg p-2 text-red-600 hover:bg-red-50"
-                          title="Revoke invitation"
+                          title={t.settings.revokeInviteTitle}
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -594,25 +646,32 @@ export function SettingsPage() {
       {/* TAB 3: AUDIT LOG */}
       {activeTab === 'audit' && canViewAudit && (
         <Card>
-          <h2 className="text-lg font-bold text-slate-900 mb-3">Farm Activity & Audit History</h2>
+          <h2 className="text-lg font-bold text-slate-900 mb-3">
+            {t.settings.auditHistoryTitle}
+          </h2>
           {auditQuery.isLoading ? (
-            <p className="text-sm text-slate-500">Loading activity logs...</p>
+            <p className="text-sm text-slate-500">{t.settings.loadingAudit}</p>
           ) : auditQuery.data?.auditLogs.length === 0 ? (
-            <p className="text-sm text-slate-500">No activity recorded yet.</p>
+            <p className="text-sm text-slate-500">{t.settings.noActivity}</p>
           ) : (
             <div className="divide-y divide-slate-100">
               {auditQuery.data?.auditLogs.map((log) => (
-                <div key={log.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
+                <div
+                  key={log.id}
+                  className="py-3 flex flex-wrap items-center justify-between gap-2"
+                >
                   <div>
                     <p className="text-sm font-bold text-slate-900">
-                      {formatActionLabel(log.action)}
+                      {formatActionLabel(log.action, locale)}
                     </p>
                     <p className="text-xs text-slate-500">
-                      {log.actor ? `${log.actor.fullName} (${log.actor.phone})` : 'System'} •{' '}
-                      {log.entityType}
+                      {log.actor
+                        ? `${log.actor.fullName} (${log.actor.phone})`
+                        : t.common.system}{' '}
+                      • {log.entityType}
                     </p>
                   </div>
-                  <Badge tone="slate">{formatNairobiDateTime(log.createdAt)}</Badge>
+                  <Badge tone="slate">{formatNairobiDateTime(log.createdAt, locale)}</Badge>
                 </div>
               ))}
             </div>
@@ -633,38 +692,46 @@ export function SettingsPage() {
               </div>
             </div>
 
-            <div className="mt-5 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-sm font-bold text-slate-900">Language / Lugha</p>
-                <p className="text-xs text-slate-500">
-                  Switch interface language (English & Kiswahili ready)
-                </p>
+            <div className="mt-5 pt-4 border-t border-slate-100 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-bold text-slate-900">{t.settings.languageTitle}</p>
+                  <p className="text-xs text-slate-500">{t.settings.languageSubtitle}</p>
+                </div>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    size="md"
+                    disabled={isUpdatingLocale}
+                    variant={locale === 'en' ? 'primary' : 'outline'}
+                    onClick={() => void handleLocaleChange('en')}
+                  >
+                    English
+                  </Button>
+                  <Button
+                    type="button"
+                    size="md"
+                    disabled={isUpdatingLocale}
+                    variant={locale === 'sw' ? 'primary' : 'outline'}
+                    onClick={() => void handleLocaleChange('sw')}
+                  >
+                    Kiswahili
+                  </Button>
+                </div>
               </div>
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  size="md"
-                  variant={locale === 'en' ? 'primary' : 'outline'}
-                  onClick={() => setLocale('en')}
-                >
-                  English
-                </Button>
-                <Button
-                  type="button"
-                  size="md"
-                  variant={locale === 'sw' ? 'primary' : 'outline'}
-                  onClick={() => setLocale('sw')}
-                >
-                  Kiswahili
-                </Button>
-              </div>
+
+              {localeFeedback && (
+                <AlertBanner tone={localeFeedback.tone} message={localeFeedback.msg} />
+              )}
             </div>
           </Card>
 
           <Card>
             <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
               <Shield className="h-5 w-5 text-[#1b6b3a]" />
-              My Permissions on {activeMembership?.farm.name}
+              {tFmt(t.settings.myPermissionsTitle, {
+                farm: activeMembership?.farm.name ?? '',
+              })}
             </h3>
             <div className="mt-3 flex flex-wrap gap-2">
               {activeMembership?.permissions.map((perm) => (

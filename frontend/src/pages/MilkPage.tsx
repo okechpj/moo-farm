@@ -13,6 +13,7 @@ import {
 } from 'recharts';
 import { AlertTriangle, CheckCircle2, Edit3, Moon, Sun, X } from 'lucide-react';
 import { AlertBanner, Badge, Button, Card, InitialsAvatar, Input } from '../components/ui';
+import { tFmt, useT } from '../i18n/translations';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
 import {
   formatLitres,
@@ -31,6 +32,8 @@ import {
 } from '../types/api';
 
 export function MilkPage() {
+  const t = useT();
+  const locale = useAuthStore((s) => s.locale);
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const activeMembership = useAuthStore((s) => s.getActiveMembership());
@@ -77,7 +80,10 @@ export function MilkPage() {
   const [spoiledLitres, setSpoiledLitres] = useState('');
   const [notes, setNotes] = useState('');
   const [showSplit, setShowSplit] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: 'success' | 'info' | 'error'; msg: string } | null>(null);
+  const [feedback, setFeedback] = useState<{
+    tone: 'success' | 'info' | 'error';
+    msg: string;
+  } | null>(null);
 
   // Auto-select sole active cow for 1-cow farm fast path
   useEffect(() => {
@@ -121,7 +127,11 @@ export function MilkPage() {
         entityType: 'MilkProduction',
         operation: 'CREATE',
         payload,
-        label: `Record ${qty} L ${session === 'MORNING' ? 'morning' : 'evening'} milk${selectedCow ? ` (${selectedCow.name})` : ''}`,
+        label: tFmt(t.milk.syncLabelRecord, {
+          qty,
+          session: t.statuses.session[session].toLowerCase(),
+          cow: selectedCow ? ` (${selectedCow.name})` : '',
+        }),
         onlineRequest: (entityId) =>
           apiRequest(`/farms/${farmId}/milk`, {
             method: 'POST',
@@ -132,7 +142,7 @@ export function MilkPage() {
             id: entityId,
             farmId,
             animalId,
-            animalName: selectedCow?.name ?? 'Cow',
+            animalName: selectedCow?.name ?? t.common.cow,
             animalTag: selectedCow?.tagNumber ?? '',
             recordDate,
             session,
@@ -146,7 +156,7 @@ export function MilkPage() {
             correctionReason: null,
             recordedBy: {
               id: user?.id ?? 'local',
-              fullName: user?.fullName ?? 'You',
+              fullName: user?.fullName ?? t.common.you,
               phone: user?.phone ?? '',
             },
             version: 1,
@@ -158,8 +168,9 @@ export function MilkPage() {
             records: [optimisticRecord, ...(prev?.records ?? [])],
           });
 
-          queryClient.setQueryData<{ records: MilkRecordItem[] }>(['milk-records', farmId], (prev) =>
-            prependRecord(prev),
+          queryClient.setQueryData<{ records: MilkRecordItem[] }>(
+            ['milk-records', farmId],
+            (prev) => prependRecord(prev),
           );
           await patchCachedEndpoint<{ records: MilkRecordItem[] }>(
             farmId,
@@ -197,8 +208,9 @@ export function MilkPage() {
               };
             };
 
-            queryClient.setQueryData<MilkSummaryData>(['milk-summary', farmId], (prev) =>
-              updateSummary(prev) ?? prev,
+            queryClient.setQueryData<MilkSummaryData>(
+              ['milk-summary', farmId],
+              (prev) => updateSummary(prev) ?? prev,
             );
             await patchCachedEndpoint<MilkSummaryData>(
               farmId,
@@ -218,10 +230,10 @@ export function MilkPage() {
       if (outcome.queued) {
         setFeedback({
           tone: 'info',
-          msg: 'Milk record saved offline — will sync automatically when you are back online.',
+          msg: t.milk.savedOffline,
         });
       } else {
-        setFeedback({ tone: 'success', msg: 'Milk production saved!' });
+        setFeedback({ tone: 'success', msg: t.milk.savedOnline });
         queryClient.invalidateQueries({ queryKey: ['milk-summary', farmId] });
         queryClient.invalidateQueries({ queryKey: ['milk-records', farmId] });
         queryClient.invalidateQueries({ queryKey: ['milk-supply-balance', farmId] });
@@ -232,7 +244,7 @@ export function MilkPage() {
     onError: (err) => {
       setFeedback({
         tone: 'error',
-        msg: err instanceof ApiClientError ? err.message : 'Could not save milk record.',
+        msg: err instanceof ApiClientError ? err.message : t.milk.saveError,
       });
     },
   });
@@ -254,7 +266,10 @@ export function MilkPage() {
         entityId: target.id,
         baseVersion: target.version,
         payload,
-        label: `Correct milk entry (${target.animalName} ${target.recordDate})`,
+        label: tFmt(t.milk.syncLabelCorrect, {
+          cow: target.animalName,
+          date: target.recordDate,
+        }),
         onlineRequest: () =>
           apiRequest(`/farms/${farmId}/milk/${target.id}/correct`, {
             method: 'POST',
@@ -276,8 +291,9 @@ export function MilkPage() {
                 : r,
             ),
           });
-          queryClient.setQueryData<{ records: MilkRecordItem[] }>(['milk-records', farmId], (prev) =>
-            patchRecords(prev),
+          queryClient.setQueryData<{ records: MilkRecordItem[] }>(
+            ['milk-records', farmId],
+            (prev) => patchRecords(prev),
           );
           await patchCachedEndpoint<{ records: MilkRecordItem[] }>(
             farmId,
@@ -293,7 +309,7 @@ export function MilkPage() {
       if (outcome.queued) {
         setFeedback({
           tone: 'info',
-          msg: 'Milk correction saved offline — will sync automatically when back online.',
+          msg: t.milk.correctionOffline,
         });
       } else {
         queryClient.invalidateQueries({ queryKey: ['milk-summary', farmId] });
@@ -303,7 +319,7 @@ export function MilkPage() {
       }
     },
     onError: (err) => {
-      setCorrError(err instanceof ApiClientError ? err.message : 'Could not correct entry.');
+      setCorrError(err instanceof ApiClientError ? err.message : t.milk.correctionError);
     },
   });
 
@@ -323,10 +339,8 @@ export function MilkPage() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-extrabold text-slate-900">Milk Records</h1>
-        <p className="text-sm text-slate-600">
-          Record morning and evening milking in litres (Africa/Nairobi date).
-        </p>
+        <h1 className="text-2xl font-extrabold text-slate-900">{t.milk.title}</h1>
+        <p className="text-sm text-slate-600">{t.milk.subtitle}</p>
       </div>
 
       {/* Production Drop Alerts */}
@@ -336,8 +350,15 @@ export function MilkPage() {
             <AlertBanner
               key={alert.animalId}
               tone="warning"
-              title={`Milk Production Drop Alert — ${alert.animalName}`}
-              message={alert.message}
+              title={tFmt(t.milk.dropAlertTitle, { name: alert.animalName })}
+              message={tFmt(t.dashboard.milkDropAlertMessage, {
+                name: alert.animalName,
+                tag: alert.tagNumber,
+                recent: alert.recentAvgLitres,
+                drop: alert.dropPercent,
+                days: alert.baselineDaysUsed,
+                baseline: alert.baselineAvgLitres,
+              })}
             />
           ))}
         </div>
@@ -346,18 +367,16 @@ export function MilkPage() {
       {/* Fast Record Milk Card */}
       {canCreate && (
         <Card className="border-2 border-[#1b6b3a]/20">
-          <h2 className="text-lg font-extrabold text-slate-900">Record Milking Session</h2>
+          <h2 className="text-lg font-extrabold text-slate-900">{t.milk.recordSessionTitle}</h2>
 
           {activeMilkingAnimals.length === 0 ? (
             <div className="mt-3 space-y-3">
-              <p className="text-sm text-slate-600">
-                Add a cow first before recording milk production.
-              </p>
+              <p className="text-sm text-slate-600">{t.milk.addCowFirst}</p>
               <Link
                 to="/cows"
                 className="inline-flex items-center justify-center rounded-xl bg-[#1b6b3a] px-4 py-2.5 text-sm font-bold text-white"
               >
-                Go to My Cows
+                {t.milk.goToMyCows}
               </Link>
             </div>
           ) : (
@@ -380,14 +399,14 @@ export function MilkPage() {
                       {activeMilkingAnimals[0].name}
                     </p>
                     <p className="text-xs text-slate-500">
-                      Tag {activeMilkingAnimals[0].tagNumber} • Auto-selected
+                      {tFmt(t.milk.autoSelectedTag, { tag: activeMilkingAnimals[0].tagNumber })}
                     </p>
                   </div>
                 </div>
               ) : (
                 <div className="space-y-1.5">
                   <label htmlFor="milk-cow" className="block text-sm font-semibold text-slate-800">
-                    Select Cow
+                    {t.milk.selectCow}
                   </label>
                   <select
                     id="milk-cow"
@@ -417,7 +436,7 @@ export function MilkPage() {
                   }`}
                 >
                   <Sun className="h-5 w-5" />
-                  Morning
+                  {t.milk.morning}
                 </button>
                 <button
                   type="button"
@@ -429,24 +448,24 @@ export function MilkPage() {
                   }`}
                 >
                   <Moon className="h-5 w-5" />
-                  Evening
+                  {t.milk.evening}
                 </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <Input
-                  label="Milk Produced (Litres)"
+                  label={t.milk.milkProducedLabel}
                   type="number"
                   inputMode="decimal"
                   step="0.1"
                   min="0.1"
-                  placeholder="e.g. 12.5"
+                  placeholder={t.milk.milkProducedPlaceholder}
                   value={quantityLitres}
                   onChange={(e) => setQuantityLitres(e.target.value)}
                   required
                 />
                 <Input
-                  label="Date"
+                  label={t.milk.dateLabel}
                   type="date"
                   value={recordDate}
                   onChange={(e) => setRecordDate(e.target.value)}
@@ -460,15 +479,13 @@ export function MilkPage() {
                   onClick={() => setShowSplit((v) => !v)}
                   className="text-sm font-bold text-[#1b6b3a]"
                 >
-                  {showSplit
-                    ? 'Hide home use / sold / spoiled breakdown'
-                    : '+ Add milk used at home, sold, or spoiled (optional)'}
+                  {showSplit ? t.milk.hideBreakdown : t.milk.showBreakdown}
                 </button>
 
                 {showSplit && (
                   <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl bg-slate-50 p-3.5">
                     <Input
-                      label="Used at Home (L)"
+                      label={t.milk.homeUseLabel}
                       type="number"
                       inputMode="decimal"
                       step="0.1"
@@ -478,7 +495,7 @@ export function MilkPage() {
                       onChange={(e) => setHomeUseLitres(e.target.value)}
                     />
                     <Input
-                      label="Sold (L)"
+                      label={t.milk.soldLabel}
                       type="number"
                       inputMode="decimal"
                       step="0.1"
@@ -488,7 +505,7 @@ export function MilkPage() {
                       onChange={(e) => setSoldLitres(e.target.value)}
                     />
                     <Input
-                      label="Spoiled / Discarded (L)"
+                      label={t.milk.spoiledLabel}
                       type="number"
                       inputMode="decimal"
                       step="0.1"
@@ -502,14 +519,14 @@ export function MilkPage() {
               </div>
 
               <Input
-                label="Notes (Optional)"
-                placeholder="e.g. Milked calmly, good appetite"
+                label={t.milk.notesLabel}
+                placeholder={t.milk.notesPlaceholder}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
               />
 
               <Button type="submit" loading={recordMutation.isPending} className="w-full">
-                Save {session === 'MORNING' ? 'Morning' : 'Evening'} Milk
+                {session === 'MORNING' ? t.milk.saveMorning : t.milk.saveEvening}
               </Button>
             </form>
           )}
@@ -520,44 +537,46 @@ export function MilkPage() {
       {summary && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <Card>
-            <p className="text-xs font-semibold text-slate-500">Today Total</p>
+            <p className="text-xs font-semibold text-slate-500">{t.milk.todayTotal}</p>
             <p className="mt-1 text-2xl font-extrabold text-[#1b6b3a]">
               {formatLitres(summary.today.totalLitres)}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              AM: {formatLitres(summary.today.morningLitres)} • PM:{' '}
+              {t.milk.amLabel}: {formatLitres(summary.today.morningLitres)} • {t.milk.pmLabel}:{' '}
               {formatLitres(summary.today.eveningLitres)}
             </p>
           </Card>
 
           <Card>
-            <p className="text-xs font-semibold text-slate-500">Available for Sale</p>
+            <p className="text-xs font-semibold text-slate-500">{t.milk.availableForSale}</p>
             <p className="mt-1 text-2xl font-extrabold text-slate-900">
               {formatLitres(summary.today.availableForSaleLitres)}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              Home: {formatLitres(summary.today.homeUseLitres)} • Spoiled:{' '}
-              {formatLitres(summary.today.spoiledLitres)}
+              {t.milk.homeShort}: {formatLitres(summary.today.homeUseLitres)} •{' '}
+              {t.milk.spoiledShort}: {formatLitres(summary.today.spoiledLitres)}
             </p>
           </Card>
 
           <Card>
-            <p className="text-xs font-semibold text-slate-500">Last 7 Days</p>
+            <p className="text-xs font-semibold text-slate-500">{t.milk.last7Days}</p>
             <p className="mt-1 text-2xl font-extrabold text-slate-900">
               {formatLitres(summary.weeklyTotalLitres)}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              Avg: {formatLitres(summary.monthly.averageDailyLitres)}/day
+              {tFmt(t.milk.avgPerDay, {
+                litres: formatLitres(summary.monthly.averageDailyLitres),
+              })}
             </p>
           </Card>
 
           <Card>
-            <p className="text-xs font-semibold text-slate-500">Last 30 Days</p>
+            <p className="text-xs font-semibold text-slate-500">{t.milk.last30Days}</p>
             <p className="mt-1 text-2xl font-extrabold text-slate-900">
               {formatLitres(summary.monthly.totalLitres)}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              Across {summary.monthly.recordedDays} active days
+              {tFmt(t.milk.activeDays, { days: summary.monthly.recordedDays })}
             </p>
           </Card>
         </div>
@@ -573,31 +592,29 @@ export function MilkPage() {
               ) : (
                 <CheckCircle2 className="h-5 w-5 text-emerald-600" />
               )}
-              <h3 className="text-base font-bold text-slate-900">
-                Today&apos;s Milk Supply vs Customer Demand
-              </h3>
+              <h3 className="text-base font-bold text-slate-900">{t.milk.supplyVsDemand}</h3>
             </div>
             <Badge tone={supply.isSupplyShortage ? 'amber' : 'green'}>
               {supply.isSupplyShortage
-                ? `Short by ${formatLitres(supply.supplyShortageLitres)}`
-                : 'Supply covers commitments'}
+                ? tFmt(t.milk.shortBy, { litres: formatLitres(supply.supplyShortageLitres) })
+                : t.milk.supplyCovers}
             </Badge>
           </div>
           <div className="mt-3 grid grid-cols-3 gap-3 text-center">
             <div className="rounded-xl bg-white p-2.5 border border-slate-200">
-              <p className="text-xs text-slate-500">Available</p>
+              <p className="text-xs text-slate-500">{t.milk.available}</p>
               <p className="text-base font-extrabold text-[#1b6b3a]">
                 {formatLitres(supply.availableForSaleLitres)}
               </p>
             </div>
             <div className="rounded-xl bg-white p-2.5 border border-slate-200">
-              <p className="text-xs text-slate-500">Customer Demand</p>
+              <p className="text-xs text-slate-500">{t.milk.customerDemand}</p>
               <p className="text-base font-extrabold text-slate-900">
                 {formatLitres(supply.totalCustomerDemandLitres)}
               </p>
             </div>
             <div className="rounded-xl bg-white p-2.5 border border-slate-200">
-              <p className="text-xs text-slate-500">Delivered</p>
+              <p className="text-xs text-slate-500">{t.milk.delivered}</p>
               <p className="text-base font-extrabold text-sky-700">
                 {formatLitres(supply.deliveredLitres)}
               </p>
@@ -609,12 +626,13 @@ export function MilkPage() {
       {/* 14-Day Trend Chart */}
       {summary && (
         <Card>
-          <h2 className="text-base font-bold text-slate-900 mb-3">
-            Daily Milk Production (Last 14 Days)
-          </h2>
+          <h2 className="text-base font-bold text-slate-900 mb-3">{t.milk.dailyChartTitle}</h2>
           <div className="h-60 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={summary.dailyTrend} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+              <BarChart
+                data={summary.dailyTrend}
+                margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
+              >
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                 <XAxis
                   dataKey="date"
@@ -624,8 +642,20 @@ export function MilkPage() {
                 <YAxis tick={{ fontSize: 11 }} />
                 <Tooltip formatter={(val: number) => `${val} L`} />
                 <Legend />
-                <Bar dataKey="morningLitres" name="Morning (L)" stackId="a" fill="#1b6b3a" radius={[0, 0, 0, 0]} />
-                <Bar dataKey="eveningLitres" name="Evening (L)" stackId="a" fill="#65a30d" radius={[4, 4, 0, 0]} />
+                <Bar
+                  dataKey="morningLitres"
+                  name={t.milk.morningSeries}
+                  stackId="a"
+                  fill="#1b6b3a"
+                  radius={[0, 0, 0, 0]}
+                />
+                <Bar
+                  dataKey="eveningLitres"
+                  name={t.milk.eveningSeries}
+                  stackId="a"
+                  fill="#65a30d"
+                  radius={[4, 4, 0, 0]}
+                />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -634,34 +664,42 @@ export function MilkPage() {
 
       {/* Milk History List */}
       <Card>
-        <h2 className="text-base font-bold text-slate-900 mb-3">Recent Milking History</h2>
+        <h2 className="text-base font-bold text-slate-900 mb-3">{t.milk.recentHistory}</h2>
         {recordsQuery.isLoading ? (
-          <p className="text-sm text-slate-500">Loading milk records...</p>
+          <p className="text-sm text-slate-500">{t.milk.loadingRecords}</p>
         ) : recordsQuery.data?.records.length === 0 ? (
-          <p className="text-sm text-slate-500">No milk records yet. Record your first milking above.</p>
+          <p className="text-sm text-slate-500">{t.milk.noRecords}</p>
         ) : (
           <div className="divide-y divide-slate-100">
             {recordsQuery.data?.records.map((rec) => (
-              <div key={rec.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div
+                key={rec.id}
+                className="py-3.5 flex flex-wrap items-center justify-between gap-3"
+              >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-base font-extrabold text-[#1b6b3a]">
                       {formatLitres(rec.quantityLitres)}
                     </span>
                     <Badge tone={rec.session === 'MORNING' ? 'amber' : 'blue'}>
-                      {rec.session === 'MORNING' ? 'Morning' : 'Evening'}
+                      {t.statuses.session[rec.session]}
                     </Badge>
                     <span className="text-sm font-semibold text-slate-800">{rec.animalName}</span>
-                    {rec._pendingSync && <Badge tone="amber">Pending Sync</Badge>}
+                    {rec._pendingSync && <Badge tone="amber">{t.common.pendingSync}</Badge>}
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    {formatNairobiDate(rec.recordDate)} • Recorded by {rec.recordedBy.fullName}
-                    {rec.homeUseLitres > 0 ? ` • Home: ${formatLitres(rec.homeUseLitres)}` : ''}
-                    {rec.spoiledLitres > 0 ? ` • Spoiled: ${formatLitres(rec.spoiledLitres)}` : ''}
+                    {formatNairobiDate(rec.recordDate, locale)} •{' '}
+                    {tFmt(t.milk.recordedBy, { name: rec.recordedBy.fullName })}
+                    {rec.homeUseLitres > 0
+                      ? ` • ${t.milk.homeShort}: ${formatLitres(rec.homeUseLitres)}`
+                      : ''}
+                    {rec.spoiledLitres > 0
+                      ? ` • ${t.milk.spoiledShort}: ${formatLitres(rec.spoiledLitres)}`
+                      : ''}
                   </p>
                   {rec.correctionReason && (
                     <p className="mt-0.5 text-xs font-medium text-amber-700">
-                      Corrected: {rec.correctionReason}
+                      {tFmt(t.milk.correctedPrefix, { reason: rec.correctionReason })}
                     </p>
                   )}
                 </div>
@@ -674,7 +712,7 @@ export function MilkPage() {
                     onClick={() => openCorrection(rec)}
                   >
                     <Edit3 className="h-4 w-4" />
-                    Correct
+                    {t.milk.correctBtn}
                   </Button>
                 )}
               </div>
@@ -688,10 +726,10 @@ export function MilkPage() {
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
           <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white p-5 max-h-[90vh] overflow-y-auto safe-bottom">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h2 className="text-lg font-extrabold text-slate-900">Correct Milk Record</h2>
+              <h2 className="text-lg font-extrabold text-slate-900">{t.milk.correctModalTitle}</h2>
               <button
                 type="button"
-                aria-label="Close correction modal"
+                aria-label={t.milk.closeCorrectionAria}
                 onClick={() => setCorrecting(null)}
                 className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
               >
@@ -699,8 +737,11 @@ export function MilkPage() {
               </button>
             </div>
             <p className="mt-2 text-xs text-slate-600">
-              Original entry ({formatLitres(correcting.quantityLitres)} for {correcting.animalName} on{' '}
-              {formatNairobiDate(correcting.recordDate)}) will be preserved in audit history.
+              {tFmt(t.milk.originalEntryNote, {
+                litres: formatLitres(correcting.quantityLitres),
+                cow: correcting.animalName,
+                date: formatNairobiDate(correcting.recordDate, locale),
+              })}
             </p>
 
             {corrError && (
@@ -718,7 +759,7 @@ export function MilkPage() {
               className="mt-4 space-y-3"
             >
               <Input
-                label="Corrected Quantity (Litres)"
+                label={t.milk.correctedQtyLabel}
                 type="number"
                 step="0.1"
                 min="0.1"
@@ -728,7 +769,7 @@ export function MilkPage() {
               />
               <div className="grid grid-cols-3 gap-2">
                 <Input
-                  label="Home (L)"
+                  label={t.milk.homeShortLabel}
                   type="number"
                   step="0.1"
                   min="0"
@@ -736,7 +777,7 @@ export function MilkPage() {
                   onChange={(e) => setCorrHome(e.target.value)}
                 />
                 <Input
-                  label="Sold (L)"
+                  label={t.milk.soldShortLabel}
                   type="number"
                   step="0.1"
                   min="0"
@@ -744,7 +785,7 @@ export function MilkPage() {
                   onChange={(e) => setCorrSold(e.target.value)}
                 />
                 <Input
-                  label="Spoiled (L)"
+                  label={t.milk.spoiledShortLabel}
                   type="number"
                   step="0.1"
                   min="0"
@@ -753,8 +794,8 @@ export function MilkPage() {
                 />
               </div>
               <Input
-                label="Reason for Correction"
-                placeholder="e.g. Entered 15L instead of 12.5L"
+                label={t.milk.correctionReasonLabel}
+                placeholder={t.milk.correctionReasonPlaceholder}
                 value={corrReason}
                 onChange={(e) => setCorrReason(e.target.value)}
                 required
@@ -766,10 +807,10 @@ export function MilkPage() {
                   className="flex-1"
                   onClick={() => setCorrecting(null)}
                 >
-                  Cancel
+                  {t.common.cancel}
                 </Button>
                 <Button type="submit" loading={correctMutation.isPending} className="flex-1">
-                  Save Correction
+                  {t.milk.saveCorrection}
                 </Button>
               </div>
             </form>

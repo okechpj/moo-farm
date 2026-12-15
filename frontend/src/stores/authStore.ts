@@ -10,6 +10,7 @@ import {
 
 const ACTIVE_FARM_STORAGE_KEY = 'moo_active_farm_id';
 const LOCALE_STORAGE_KEY = 'moo_locale';
+export const PENDING_LOCALE_SYNC_KEY = 'moo_pending_locale_sync';
 export const OFFLINE_SESSION_META_KEY = 'offline_session';
 
 export interface CachedOfflineSession {
@@ -31,6 +32,7 @@ interface AuthState {
 
   setSession: (payload: AuthSessionPayload) => void;
   restoreOfflineSession: (payload: CachedOfflineSession) => void;
+  updateUser: (user: UserProfile) => void;
   updateMemberships: (memberships: FarmMembership[]) => void;
   setActiveFarmId: (farmId: string) => void;
   setLocale: (locale: LocaleCode) => void;
@@ -49,6 +51,35 @@ function loadSavedLocale(): LocaleCode {
   } catch {
     return 'en';
   }
+}
+
+function loadPendingLocaleSync(): LocaleCode | null {
+  try {
+    const pending = localStorage.getItem(PENDING_LOCALE_SYNC_KEY);
+    return pending === 'en' || pending === 'sw' ? pending : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistLocaleDomAndStorage(locale: LocaleCode): void {
+  try {
+    localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+  } catch {
+    // ignore
+  }
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = locale;
+  }
+}
+
+function resolveSessionLocale(preferredLocale: string | undefined, fallback: LocaleCode): LocaleCode {
+  const pending = loadPendingLocaleSync();
+  if (pending) return pending;
+  if (preferredLocale === 'sw' || preferredLocale === 'en') {
+    return preferredLocale;
+  }
+  return fallback;
 }
 
 function loadSavedFarmId(): string | null {
@@ -83,12 +114,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
     }
 
-    const nextLocale: LocaleCode =
-      payload.user.preferredLocale === 'sw' ? 'sw' : get().locale;
+    const nextLocale = resolveSessionLocale(payload.user.preferredLocale, get().locale);
+    persistLocaleDomAndStorage(nextLocale);
+
+    const syncedUser: UserProfile =
+      payload.user.preferredLocale === nextLocale
+        ? payload.user
+        : { ...payload.user, preferredLocale: nextLocale };
 
     set({
       accessToken: payload.accessToken,
-      user: payload.user,
+      user: syncedUser,
       memberships: payload.memberships,
       activeFarmId: nextFarmId,
       configurablePermissions: payload.configurablePermissions,
@@ -99,7 +135,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     // Persist non-sensitive session profile in IndexedDB so reopening the PWA offline keeps farm access
     void setMeta(OFFLINE_SESSION_META_KEY, {
-      user: payload.user,
+      user: syncedUser,
       memberships: payload.memberships,
       configurablePermissions: payload.configurablePermissions,
     } satisfies CachedOfflineSession);
@@ -110,12 +146,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const validSaved = payload.memberships.find((m) => m.farmId === savedFarmId);
     const nextFarmId = validSaved?.farmId ?? payload.memberships[0]?.farmId ?? null;
 
-    const nextLocale: LocaleCode =
-      payload.user.preferredLocale === 'sw' ? 'sw' : get().locale;
+    const nextLocale = resolveSessionLocale(payload.user.preferredLocale, get().locale);
+    persistLocaleDomAndStorage(nextLocale);
 
     set({
       accessToken: null,
-      user: payload.user,
+      user: { ...payload.user, preferredLocale: nextLocale },
       memberships: payload.memberships,
       activeFarmId: nextFarmId,
       configurablePermissions: payload.configurablePermissions,
@@ -123,6 +159,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       isBootstrapping: false,
       isOfflineSession: true,
     });
+  },
+
+  updateUser: (user) => {
+    const nextLocale = resolveSessionLocale(user.preferredLocale, get().locale);
+    persistLocaleDomAndStorage(nextLocale);
+
+    const { memberships, configurablePermissions } = get();
+    set({ user, locale: nextLocale });
+    void setMeta(OFFLINE_SESSION_META_KEY, {
+      user,
+      memberships,
+      configurablePermissions,
+    } satisfies CachedOfflineSession);
   },
 
   updateMemberships: (memberships) => {
@@ -160,18 +209,28 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   setLocale: (locale) => {
-    try {
-      localStorage.setItem(LOCALE_STORAGE_KEY, locale);
-    } catch {
-      // ignore
+    persistLocaleDomAndStorage(locale);
+    const { user, memberships, configurablePermissions } = get();
+    const updatedUser = user ? { ...user, preferredLocale: locale } : null;
+    set({ locale, user: updatedUser });
+    if (updatedUser) {
+      void setMeta(OFFLINE_SESSION_META_KEY, {
+        user: updatedUser,
+        memberships,
+        configurablePermissions,
+      } satisfies CachedOfflineSession);
     }
-    set({ locale });
   },
 
   setOnline: (isOnline) => set({ isOnline }),
   setBootstrapping: (isBootstrapping) => set({ isBootstrapping }),
 
   clearSession: () => {
+    try {
+      localStorage.removeItem(PENDING_LOCALE_SYNC_KEY);
+    } catch {
+      // ignore
+    }
     set({
       accessToken: null,
       user: null,

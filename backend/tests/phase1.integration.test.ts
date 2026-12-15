@@ -336,4 +336,42 @@ describe('Phase 1 Integration: Auth, RBAC, Assistant Phone Login & Multi-Farm Is
     expect(auditA.status).toBe(200);
     expect(auditA.body.data.auditLogs.length).toBeGreaterThanOrEqual(4);
   });
+
+  it('persists preferredLocale changes via PATCH /auth/me across /auth/me and login', async () => {
+    const patchSw = await request(app)
+      .patch('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .send({ preferredLocale: 'sw' });
+
+    expect(patchSw.status).toBe(200);
+    expect(patchSw.body.success).toBe(true);
+    expect(patchSw.body.data.user.preferredLocale).toBe('sw');
+
+    const meRes = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${ownerAToken}`);
+    expect(meRes.status).toBe(200);
+    expect(meRes.body.data.user.preferredLocale).toBe('sw');
+
+    const loginRes = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ identifier: ownerAPhone, password: 'Password123!' });
+    expect(loginRes.status).toBe(200);
+    expect(loginRes.body.data.user.preferredLocale).toBe('sw');
+
+    // Reject unsupported locale
+    const invalidRes = await request(app)
+      .patch('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .send({ preferredLocale: 'fr' });
+    expect(invalidRes.status).toBe(400);
+
+    // Switch back to English
+    const patchEn = await request(app)
+      .patch('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .send({ preferredLocale: 'en' });
+    expect(patchEn.status).toBe(200);
+    expect(patchEn.body.data.user.preferredLocale).toBe('en');
+  });
 });

@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react';
 import { AlertBanner, Button, Card, Input } from '../components/ui';
 import { useT } from '../i18n/translations';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
+import { updatePreferredLocale } from '../lib/localeSync';
 import { useAuthStore } from '../stores/authStore';
 import { AuthSessionPayload } from '../types/api';
 
@@ -11,6 +12,7 @@ export function JoinFarmPage() {
   const t = useT();
   const navigate = useNavigate();
   const setSession = useAuthStore((s) => s.setSession);
+  const chosenLocale = useAuthStore((s) => s.locale);
 
   const [phone, setPhone] = useState('');
   const [inviteCode, setInviteCode] = useState('');
@@ -30,13 +32,12 @@ export function JoinFarmPage() {
         body: { phone, inviteCode, fullName, password },
       });
       setSession(data);
+      if (chosenLocale !== data.user.preferredLocale) {
+        void updatePreferredLocale(chosenLocale);
+      }
       navigate('/', { replace: true });
     } catch (err) {
-      setError(
-        err instanceof ApiClientError
-          ? err.message
-          : 'Could not accept invitation. Please check the phone number and invite code.',
-      );
+      setError(err instanceof ApiClientError ? err.message : t.auth.joinError);
     } finally {
       setLoading(false);
     }
@@ -50,7 +51,7 @@ export function JoinFarmPage() {
           className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#1b6b3a]"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to Sign In
+          {t.auth.backToSignIn}
         </Link>
 
         <Card>
@@ -70,7 +71,7 @@ export function JoinFarmPage() {
               label={t.auth.phoneLabel}
               type="tel"
               placeholder="0712 345 678"
-              hint="Use the exact phone number the farm owner invited."
+              hint={t.auth.invitePhoneHint}
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               required
@@ -97,7 +98,7 @@ export function JoinFarmPage() {
             <Input
               label={t.auth.passwordLabel}
               type="password"
-              placeholder="Choose a password (8+ characters)"
+              placeholder={t.auth.choosePasswordPlaceholder}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               minLength={8}

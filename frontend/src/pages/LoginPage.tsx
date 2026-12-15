@@ -32,11 +32,7 @@ export function LoginPage() {
       setSession(data);
       navigate(data.memberships.length > 0 ? '/' : '/create-farm', { replace: true });
     } catch (err) {
-      setError(
-        err instanceof ApiClientError
-          ? err.message
-          : 'Could not sign in. Please check your details and try again.',
-      );
+      setError(err instanceof ApiClientError ? err.message : t.auth.loginError);
     } finally {
       setLoading(false);
     }
@@ -80,7 +76,7 @@ export function LoginPage() {
               type="text"
               autoComplete="username"
               placeholder="0712 345 678"
-              hint="Assistants sign in with their phone number (e.g. 0712345678)."
+              hint={t.auth.loginHint}
               value={identifier}
               onChange={(e) => setIdentifier(e.target.value)}
               required
@@ -90,7 +86,7 @@ export function LoginPage() {
               label={t.auth.passwordLabel}
               type="password"
               autoComplete="current-password"
-              placeholder="Enter your password"
+              placeholder={t.auth.passwordPlaceholder}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
@@ -107,7 +103,7 @@ export function LoginPage() {
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#e6f2ea] px-4 py-3 text-sm font-bold text-[#14532d] hover:bg-[#d4eadb]"
             >
               <ShieldCheck className="h-4 w-4" />
-              New Farm Owner? Create Account
+              {t.auth.newOwnerCta}
             </Link>
 
             <Link
@@ -115,7 +111,7 @@ export function LoginPage() {
               className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-800 hover:bg-slate-50"
             >
               <Phone className="h-4 w-4" />
-              Have an Invite Code? Join as Farm Assistant
+              {t.auth.joinAssistantCta}
             </Link>
           </div>
         </Card>

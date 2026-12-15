@@ -3,26 +3,29 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Archive, Droplets, Edit3, Plus, X } from 'lucide-react';
 import { AlertBanner, Badge, Button, Card, InitialsAvatar, Input } from '../components/ui';
+import { tFmt, useT } from '../i18n/translations';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
 import { formatKes, formatLitres, formatNairobiDate } from '../lib/formatters';
 import { executeOfflineAwareMutation, patchCachedEndpoint } from '../lib/syncEngine';
 import { useAuthStore } from '../stores/authStore';
 import { AnimalItem, AnimalOrigin, AnimalStatus } from '../types/api';
 
-const STATUS_OPTIONS: { value: AnimalStatus; label: string; tone: 'green' | 'amber' | 'blue' | 'slate' | 'red' }[] = [
-  { value: 'MILKING', label: 'Milking', tone: 'green' },
-  { value: 'PREGNANT', label: 'Pregnant', tone: 'blue' },
-  { value: 'DRY', label: 'Dry', tone: 'amber' },
-  { value: 'SOLD', label: 'Sold', tone: 'slate' },
-  { value: 'DECEASED', label: 'Deceased', tone: 'red' },
-  { value: 'OTHER', label: 'Other', tone: 'slate' },
+const STATUS_TONES: { value: AnimalStatus; tone: 'green' | 'amber' | 'blue' | 'slate' | 'red' }[] = [
+  { value: 'MILKING', tone: 'green' },
+  { value: 'PREGNANT', tone: 'blue' },
+  { value: 'DRY', tone: 'amber' },
+  { value: 'SOLD', tone: 'slate' },
+  { value: 'DECEASED', tone: 'red' },
+  { value: 'OTHER', tone: 'slate' },
 ];
 
-function getStatusMeta(status: AnimalStatus) {
-  return STATUS_OPTIONS.find((s) => s.value === status) ?? STATUS_OPTIONS[5];
+function getStatusTone(status: AnimalStatus) {
+  return STATUS_TONES.find((s) => s.value === status)?.tone ?? 'slate';
 }
 
 export function CowsPage() {
+  const t = useT();
+  const locale = useAuthStore((s) => s.locale);
   const queryClient = useQueryClient();
   const activeMembership = useAuthStore((s) => s.getActiveMembership());
   const farmId = activeMembership?.farmId ?? '';
@@ -37,7 +40,10 @@ export function CowsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingAnimal, setEditingAnimal] = useState<AnimalItem | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
-  const [pageFeedback, setPageFeedback] = useState<{ tone: 'success' | 'info' | 'error'; msg: string } | null>(null);
+  const [pageFeedback, setPageFeedback] = useState<{
+    tone: 'success' | 'info' | 'error';
+    msg: string;
+  } | null>(null);
 
   // Form fields
   const [name, setName] = useState('');
@@ -110,9 +116,10 @@ export function CowsPage() {
         entityId: editingAnimal?.id,
         baseVersion: editingAnimal?.version,
         payload,
-        label: isEdit
-          ? `Update cow ${payload.name} (${payload.tagNumber})`
-          : `Add cow ${payload.name} (${payload.tagNumber})`,
+        label: tFmt(isEdit ? t.cows.syncLabelUpdate : t.cows.syncLabelAdd, {
+          name: payload.name,
+          tag: payload.tagNumber,
+        }),
         onlineRequest: (entityId) =>
           editingAnimal
             ? apiRequest(`/farms/${farmId}/animals/${editingAnimal.id}`, {
@@ -172,19 +179,19 @@ export function CowsPage() {
       if (outcome.queued) {
         setPageFeedback({
           tone: 'info',
-          msg: 'Saved offline — will sync automatically when you are back online.',
+          msg: t.cows.savedOffline,
         });
       } else {
         setPageFeedback({
           tone: 'success',
-          msg: editingAnimal ? 'Cow profile updated!' : 'Cow added to your herd!',
+          msg: editingAnimal ? t.cows.updatedSuccess : t.cows.addedSuccess,
         });
         queryClient.invalidateQueries({ queryKey: ['animals', farmId] });
         queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
       }
     },
     onError: (err) => {
-      setFormError(err instanceof ApiClientError ? err.message : 'Could not save cow profile.');
+      setFormError(err instanceof ApiClientError ? err.message : t.cows.saveError);
     },
   });
 
@@ -197,7 +204,10 @@ export function CowsPage() {
         entityId: animal.id,
         baseVersion: animal.version,
         payload: {},
-        label: `Archive cow ${animal.name} (${animal.tagNumber})`,
+        label: tFmt(t.cows.syncLabelArchive, {
+          name: animal.name,
+          tag: animal.tagNumber,
+        }),
         onlineRequest: () =>
           apiRequest(`/farms/${farmId}/animals/${animal.id}/archive`, { method: 'POST' }),
         onOptimisticQueue: async () => {
@@ -218,7 +228,7 @@ export function CowsPage() {
       if (outcome.queued) {
         setPageFeedback({
           tone: 'info',
-          msg: 'Cow archive queued offline — will sync automatically when online.',
+          msg: t.cows.archivedOffline,
         });
       } else {
         queryClient.invalidateQueries({ queryKey: ['animals', farmId] });
@@ -237,21 +247,21 @@ export function CowsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">
-            {isSingleCow ? 'My Cow' : 'My Cows'}
+            {isSingleCow ? t.cows.titleSingular : t.cows.titlePlural}
           </h1>
           <p className="text-sm text-slate-600">
             {animals.length === 0
-              ? 'Add your dairy cow to start recording daily milk.'
+              ? t.cows.subtitleEmpty
               : isSingleCow
-                ? '1 active cow on this farm — ready to grow your herd anytime.'
-                : `${animals.length} active cows on this farm.`}
+                ? t.cows.subtitleSingle
+                : tFmt(t.cows.subtitleMultiple, { count: animals.length })}
           </p>
         </div>
 
         {canCreate && (
           <Button type="button" onClick={openAddModal}>
             <Plus className="h-5 w-5" />
-            Add Cow
+            {t.cows.addCow}
           </Button>
         )}
       </div>
@@ -270,9 +280,9 @@ export function CowsPage() {
                 : 'bg-white border border-slate-200 text-slate-700'
             }`}
           >
-            All ({animals.length})
+            {tFmt(t.cows.allFilter, { count: animals.length })}
           </button>
-          {STATUS_OPTIONS.slice(0, 4).map((opt) => (
+          {STATUS_TONES.slice(0, 4).map((opt) => (
             <button
               key={opt.value}
               type="button"
@@ -283,7 +293,7 @@ export function CowsPage() {
                   : 'bg-white border border-slate-200 text-slate-700'
               }`}
             >
-              {opt.label}
+              {t.statuses.animal[opt.value]}
             </button>
           ))}
         </div>
@@ -297,7 +307,7 @@ export function CowsPage() {
           message={
             animalsQuery.error instanceof Error
               ? animalsQuery.error.message
-              : 'Failed to load cow profiles.'
+              : t.cows.loadError
           }
         />
       ) : filteredAnimals.length === 0 ? (
@@ -306,135 +316,142 @@ export function CowsPage() {
             MC
           </div>
           <h2 className="text-lg font-bold text-slate-900">
-            {animals.length === 0 ? 'No cow added yet' : 'No cows match this filter'}
+            {animals.length === 0 ? t.cows.emptyTitle : t.cows.emptyFilterTitle}
           </h2>
           <p className="text-sm text-slate-600 max-w-sm mx-auto">
-            {animals.length === 0
-              ? 'Add your first cow with her name, tag number, and breed to start tracking morning and evening milk.'
-              : 'Try choosing another status filter above.'}
+            {animals.length === 0 ? t.cows.emptyDescription : t.cows.emptyFilterDescription}
           </p>
           {animals.length === 0 && canCreate && (
             <div className="pt-2">
               <Button type="button" onClick={openAddModal}>
                 <Plus className="h-5 w-5" />
-                Add Your First Cow
+                {t.cows.addFirstCow}
               </Button>
             </div>
           )}
         </Card>
       ) : (
         <div className={isSingleCow ? 'space-y-4' : 'grid grid-cols-1 md:grid-cols-2 gap-4'}>
-          {filteredAnimals.map((animal) => {
-            const statusMeta = getStatusMeta(animal.status);
-            return (
-              <Card key={animal.id} className="space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <InitialsAvatar name={animal.name} size="lg" tone="green" />
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-xl font-extrabold text-slate-900 truncate">
-                          {animal.name}
-                        </h2>
-                        <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
-                        {animal._pendingSync && <Badge tone="amber">Pending Sync</Badge>}
-                      </div>
-                      <p className="text-sm font-semibold text-slate-600">
-                        Tag: <span className="font-mono text-slate-900">{animal.tagNumber}</span> •{' '}
-                        {animal.breed}
-                      </p>
+          {filteredAnimals.map((animal) => (
+            <Card key={animal.id} className="space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <InitialsAvatar name={animal.name} size="lg" tone="green" />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-xl font-extrabold text-slate-900 truncate">
+                        {animal.name}
+                      </h2>
+                      <Badge tone={getStatusTone(animal.status)}>
+                        {t.statuses.animal[animal.status]}
+                      </Badge>
+                      {animal._pendingSync && <Badge tone="amber">{t.common.pendingSync}</Badge>}
                     </div>
-                  </div>
-                </div>
-
-                {/* Quick Metrics Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-xl bg-[#f6f9f4] p-3.5">
-                  <div>
-                    <p className="text-xs font-semibold text-slate-500">Today&apos;s Milk</p>
-                    <p className="text-lg font-extrabold text-[#1b6b3a]">
-                      {formatLitres(animal.todayLitres ?? 0)}
+                    <p className="text-sm font-semibold text-slate-600">
+                      {t.cows.tagLabel}{' '}
+                      <span className="font-mono text-slate-900">{animal.tagNumber}</span> •{' '}
+                      {animal.breed}
                     </p>
                   </div>
-                  <div>
-                    <p className="text-xs font-semibold text-slate-500">Origin</p>
-                    <p className="text-sm font-bold text-slate-900">
-                      {animal.origin === 'BORN_ON_FARM' ? 'Born on farm' : 'Purchased'}
-                    </p>
-                  </div>
-                  {animal.dateOfBirth && (
-                    <div>
-                      <p className="text-xs font-semibold text-slate-500">Date of Birth</p>
-                      <p className="text-sm font-bold text-slate-900">
-                        {formatNairobiDate(animal.dateOfBirth)}
-                      </p>
-                    </div>
-                  )}
-                  {animal.acquiredDate && (
-                    <div>
-                      <p className="text-xs font-semibold text-slate-500">Date Acquired</p>
-                      <p className="text-sm font-bold text-slate-900">
-                        {formatNairobiDate(animal.acquiredDate)}
-                      </p>
-                    </div>
-                  )}
-                  {animal.purchasePriceKes !== null && (
-                    <div>
-                      <p className="text-xs font-semibold text-slate-500">Purchase Price</p>
-                      <p className="text-sm font-bold text-slate-900">
-                        {formatKes(animal.purchasePriceKes)}
-                      </p>
-                    </div>
-                  )}
                 </div>
+              </div>
 
-                {animal.notes && (
-                  <p className="text-sm text-slate-600 bg-slate-50 rounded-xl px-3.5 py-2.5">
-                    {animal.notes}
+              {/* Quick Metrics Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-xl bg-[#f6f9f4] p-3.5">
+                <div>
+                  <p className="text-xs font-semibold text-slate-500">{t.cows.todaysMilk}</p>
+                  <p className="text-lg font-extrabold text-[#1b6b3a]">
+                    {formatLitres(animal.todayLitres ?? 0)}
                   </p>
+                </div>
+                <div>
+                  <p className="text-xs font-semibold text-slate-500">{t.cows.origin}</p>
+                  <p className="text-sm font-bold text-slate-900">
+                    {animal.origin === 'BORN_ON_FARM'
+                      ? t.cows.originBornOnFarm
+                      : t.cows.originPurchased}
+                  </p>
+                </div>
+                {animal.dateOfBirth && (
+                  <div>
+                    <p className="text-xs font-semibold text-slate-500">{t.cows.dateOfBirth}</p>
+                    <p className="text-sm font-bold text-slate-900">
+                      {formatNairobiDate(animal.dateOfBirth, locale)}
+                    </p>
+                  </div>
+                )}
+                {animal.acquiredDate && (
+                  <div>
+                    <p className="text-xs font-semibold text-slate-500">{t.cows.dateAcquired}</p>
+                    <p className="text-sm font-bold text-slate-900">
+                      {formatNairobiDate(animal.acquiredDate, locale)}
+                    </p>
+                  </div>
+                )}
+                {animal.purchasePriceKes !== null && (
+                  <div>
+                    <p className="text-xs font-semibold text-slate-500">{t.cows.purchasePrice}</p>
+                    <p className="text-sm font-bold text-slate-900">
+                      {formatKes(animal.purchasePriceKes)}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {animal.notes && (
+                <p className="text-sm text-slate-600 bg-slate-50 rounded-xl px-3.5 py-2.5">
+                  {animal.notes}
+                </p>
+              )}
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                {canRecordMilk && animal.status === 'MILKING' && (
+                  <Link
+                    to={`/milk?animalId=${animal.id}`}
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#1b6b3a] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#15562e]"
+                  >
+                    <Droplets className="h-4 w-4" />
+                    {t.cows.recordMilk}
+                  </Link>
                 )}
 
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {canRecordMilk && animal.status === 'MILKING' && (
-                    <Link
-                      to={`/milk?animalId=${animal.id}`}
-                      className="inline-flex items-center gap-2 rounded-xl bg-[#1b6b3a] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#15562e]"
-                    >
-                      <Droplets className="h-4 w-4" />
-                      Record Milk
-                    </Link>
-                  )}
+                {canUpdate && (
+                  <Button
+                    type="button"
+                    size="md"
+                    variant="outline"
+                    onClick={() => openEditModal(animal)}
+                  >
+                    <Edit3 className="h-4 w-4" />
+                    {t.common.edit}
+                  </Button>
+                )}
 
-                  {canUpdate && (
-                    <Button
-                      type="button"
-                      size="md"
-                      variant="outline"
-                      onClick={() => openEditModal(animal)}
-                    >
-                      <Edit3 className="h-4 w-4" />
-                      Edit
-                    </Button>
-                  )}
-
-                  {canArchive && (
-                    <Button
-                      type="button"
-                      size="md"
-                      variant="ghost"
-                      onClick={() => {
-                        if (window.confirm(`Archive ${animal.name} (${animal.tagNumber})?`)) {
-                          archiveMutation.mutate(animal);
-                        }
-                      }}
-                    >
-                      <Archive className="h-4 w-4" />
-                      Archive
-                    </Button>
-                  )}
-                </div>
-              </Card>
-            );
-          })}
+                {canArchive && (
+                  <Button
+                    type="button"
+                    size="md"
+                    variant="ghost"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          tFmt(t.cows.archiveConfirm, {
+                            name: animal.name,
+                            tag: animal.tagNumber,
+                          }),
+                        )
+                      ) {
+                        archiveMutation.mutate(animal);
+                      }
+                    }}
+                  >
+                    <Archive className="h-4 w-4" />
+                    {t.common.archive}
+                  </Button>
+                )}
+              </div>
+            </Card>
+          ))}
         </div>
       )}
 
@@ -444,11 +461,13 @@ export function CowsPage() {
           <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-white p-5 max-h-[92vh] overflow-y-auto safe-bottom">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h2 className="text-lg font-extrabold text-slate-900">
-                {editingAnimal ? `Edit ${editingAnimal.name}` : 'Add New Cow'}
+                {editingAnimal
+                  ? tFmt(t.cows.modalEditTitle, { name: editingAnimal.name })
+                  : t.cows.modalAddTitle}
               </h2>
               <button
                 type="button"
-                aria-label="Close modal"
+                aria-label={t.cows.closeModalAria}
                 onClick={() => setModalOpen(false)}
                 className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
               >
@@ -472,15 +491,15 @@ export function CowsPage() {
             >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <Input
-                  label="Cow Name"
-                  placeholder="e.g. Daisy"
+                  label={t.cows.cowNameLabel}
+                  placeholder={t.cows.cowNamePlaceholder}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   required
                 />
                 <Input
-                  label="Tag / ID Number"
-                  placeholder="e.g. KE-001"
+                  label={t.cows.tagNumberLabel}
+                  placeholder={t.cows.tagNumberPlaceholder}
                   value={tagNumber}
                   onChange={(e) => setTagNumber(e.target.value.toUpperCase())}
                   required
@@ -489,8 +508,8 @@ export function CowsPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <Input
-                  label="Breed"
-                  placeholder="e.g. Friesian, Ayrshire, Jersey"
+                  label={t.cows.breedLabel}
+                  placeholder={t.cows.breedPlaceholder}
                   value={breed}
                   onChange={(e) => setBreed(e.target.value)}
                   required
@@ -498,7 +517,7 @@ export function CowsPage() {
 
                 <div className="space-y-1.5">
                   <label htmlFor="cow-status" className="block text-sm font-semibold text-slate-800">
-                    Current Status
+                    {t.cows.currentStatusLabel}
                   </label>
                   <select
                     id="cow-status"
@@ -506,9 +525,9 @@ export function CowsPage() {
                     onChange={(e) => setStatus(e.target.value as AnimalStatus)}
                     className="w-full min-h-[48px] rounded-xl border-2 border-slate-200 bg-white px-3.5 text-base font-medium text-slate-900 focus:border-[#1b6b3a] focus:outline-none"
                   >
-                    {STATUS_OPTIONS.map((opt) => (
+                    {STATUS_TONES.map((opt) => (
                       <option key={opt.value} value={opt.value}>
-                        {opt.label}
+                        {t.statuses.animal[opt.value]}
                       </option>
                     ))}
                   </select>
@@ -516,7 +535,7 @@ export function CowsPage() {
               </div>
 
               <div className="space-y-1.5">
-                <span className="block text-sm font-semibold text-slate-800">Origin</span>
+                <span className="block text-sm font-semibold text-slate-800">{t.cows.origin}</span>
                 <div className="grid grid-cols-2 gap-2.5">
                   {(['PURCHASED', 'BORN_ON_FARM'] as AnimalOrigin[]).map((opt) => (
                     <button
@@ -529,7 +548,7 @@ export function CowsPage() {
                           : 'border-slate-200 bg-white text-slate-700'
                       }`}
                     >
-                      {opt === 'PURCHASED' ? 'Purchased' : 'Born on Farm'}
+                      {opt === 'PURCHASED' ? t.cows.originPurchasedBtn : t.cows.originBornBtn}
                     </button>
                   ))}
                 </div>
@@ -537,13 +556,13 @@ export function CowsPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <Input
-                  label="Date of Birth (Optional)"
+                  label={t.cows.dobOptionalLabel}
                   type="date"
                   value={dateOfBirth}
                   onChange={(e) => setDateOfBirth(e.target.value)}
                 />
                 <Input
-                  label="Date Acquired (Optional)"
+                  label={t.cows.acquiredOptionalLabel}
                   type="date"
                   value={acquiredDate}
                   onChange={(e) => setAcquiredDate(e.target.value)}
@@ -552,19 +571,19 @@ export function CowsPage() {
 
               {origin === 'PURCHASED' && (
                 <Input
-                  label="Purchase Price in KES (Optional)"
+                  label={t.cows.purchasePriceOptionalLabel}
                   type="number"
                   min={0}
                   step="0.01"
-                  placeholder="e.g. 120000"
+                  placeholder={t.cows.purchasePricePlaceholder}
                   value={purchasePriceKes}
                   onChange={(e) => setPurchasePriceKes(e.target.value)}
                 />
               )}
 
               <Input
-                label="Notes (Optional)"
-                placeholder="Any helpful details about this cow"
+                label={t.cows.notesOptionalLabel}
+                placeholder={t.cows.notesPlaceholder}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
               />
@@ -576,10 +595,10 @@ export function CowsPage() {
                   className="flex-1"
                   onClick={() => setModalOpen(false)}
                 >
-                  Cancel
+                  {t.common.cancel}
                 </Button>
                 <Button type="submit" loading={saveMutation.isPending} className="flex-1">
-                  {editingAnimal ? 'Save Changes' : 'Add Cow'}
+                  {editingAnimal ? t.common.saveChanges : t.cows.addCow}
                 </Button>
               </div>
             </form>

@@ -103,7 +103,7 @@ export function AppShell() {
           {memberships.length > 1 && (
             <div className="mt-4">
               <label htmlFor="desktop-farm-switch" className="sr-only">
-                Switch Farm
+                {t.nav.switchFarm}
               </label>
               <select
                 id="desktop-farm-switch"
@@ -121,7 +121,7 @@ export function AppShell() {
           )}
         </div>
 
-        <nav className="flex-1 overflow-y-auto p-3 space-y-1" aria-label="Main navigation">
+        <nav className="flex-1 overflow-y-auto p-3 space-y-1" aria-label={t.nav.mainNav}>
           {visibleNavItems.map((item) => {
             const Icon = item.icon;
             return (
@@ -143,7 +143,7 @@ export function AppShell() {
                 </span>
                 {!item.phaseReady && (
                   <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
-                    Next
+                    {t.common.next}
                   </span>
                 )}
               </NavLink>
@@ -196,7 +196,7 @@ export function AppShell() {
             <div className="flex items-center gap-2">
               {memberships.length > 1 && (
                 <select
-                  aria-label="Select active farm"
+                  aria-label={t.nav.selectActiveFarm}
                   value={activeFarmId ?? ''}
                   onChange={(e) => setActiveFarmId(e.target.value)}
                   className="lg:hidden max-w-[140px] rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-semibold text-slate-800"
@@ -212,7 +212,7 @@ export function AppShell() {
               <button
                 type="button"
                 onClick={() => setSyncDrawerOpen(true)}
-                aria-label="Open offline sync status"
+                aria-label={t.sync.openStatusAria}
                 className="inline-flex items-center focus:outline-none"
               >
                 {isSyncing ? (
@@ -261,7 +261,7 @@ export function AppShell() {
 
       {/* Mobile Bottom Navigation */}
       <nav
-        aria-label="Mobile bottom navigation"
+        aria-label={t.nav.mobileBottomNav}
         className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200 bg-white safe-bottom"
       >
         <div className="grid grid-cols-5 px-1 pt-1.5">
@@ -309,7 +309,7 @@ export function AppShell() {
               </div>
               <button
                 type="button"
-                aria-label="Close menu"
+                aria-label={t.nav.closeMenu}
                 onClick={() => setDrawerOpen(false)}
                 className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
               >

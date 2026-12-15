@@ -23,6 +23,7 @@ import { AlertBanner, Badge, Button } from './ui';
 
 export function SyncStatusModal() {
   const t = useT();
+  const locale = useAuthStore((s) => s.locale);
   const queryClient = useContext(QueryClientContext);
 
   const isOnline = useAuthStore((s) => s.isOnline);
@@ -58,12 +59,12 @@ export function SyncStatusModal() {
             <h2 className="text-lg font-extrabold text-slate-900">{t.sync.title}</h2>
             <p className="text-xs text-slate-500 mt-0.5">
               {t.sync.lastSynced}:{' '}
-              {lastSyncedAt ? formatNairobiDateTime(lastSyncedAt) : t.sync.neverSynced}
+              {lastSyncedAt ? formatNairobiDateTime(lastSyncedAt, locale) : t.sync.neverSynced}
             </p>
           </div>
           <button
             type="button"
-            aria-label="Close sync queue"
+            aria-label={t.sync.closeQueueAria}
             onClick={() => setDrawerOpen(false)}
             className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
           >
@@ -120,7 +121,7 @@ export function SyncStatusModal() {
                       <p className="text-sm font-bold text-slate-900">{item.label}</p>
                       <p className="text-xs text-slate-500">
                         {item.entityType} • {item.operation} •{' '}
-                        {formatNairobiDateTime(item.createdAt)}
+                        {formatNairobiDateTime(item.createdAt, locale)}
                       </p>
                     </div>
 
@@ -131,10 +132,10 @@ export function SyncStatusModal() {
                         <Clock className="h-3 w-3" />
                       )}
                       {isConflict
-                        ? 'Conflict'
+                        ? t.sync.conflictBadge
                         : isFailed
-                          ? 'Failed'
-                          : 'Pending Sync'}
+                          ? t.sync.failedBadge
+                          : t.sync.pendingSyncBadge}
                     </Badge>
                   </div>
 

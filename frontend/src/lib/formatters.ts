@@ -1,4 +1,4 @@
-import { MilkingSession } from '../types/api';
+import { LocaleCode, MilkingSession } from '../types/api';
 
 export const NAIROBI_TZ = 'Africa/Nairobi';
 
@@ -38,20 +38,20 @@ export function getDefaultMilkingSession(): MilkingSession {
   return Number(hourStr) < 13 ? 'MORNING' : 'EVENING';
 }
 
-export function formatNairobiDateTime(isoString: string): string {
+export function formatNairobiDateTime(isoString: string, locale: LocaleCode = 'en'): string {
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return isoString;
-  return new Intl.DateTimeFormat('en-KE', {
+  return new Intl.DateTimeFormat(locale === 'sw' ? 'sw-KE' : 'en-KE', {
     timeZone: NAIROBI_TZ,
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(date);
 }
 
-export function formatNairobiDate(isoString: string): string {
+export function formatNairobiDate(isoString: string, locale: LocaleCode = 'en'): string {
   const date = new Date(isoString.length === 10 ? `${isoString}T00:00:00Z` : isoString);
   if (Number.isNaN(date.getTime())) return isoString;
-  return new Intl.DateTimeFormat('en-KE', {
+  return new Intl.DateTimeFormat(locale === 'sw' ? 'sw-KE' : 'en-KE', {
     timeZone: isoString.length === 10 ? 'UTC' : NAIROBI_TZ,
     dateStyle: 'medium',
   }).format(date);
@@ -70,8 +70,8 @@ export function getInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-export function formatActionLabel(action: string): string {
-  const map: Record<string, string> = {
+export function formatActionLabel(action: string, locale: LocaleCode = 'en'): string {
+  const mapEn: Record<string, string> = {
     'auth.registered': 'Owner account registered',
     'auth.login': 'Signed in',
     'auth.logout': 'Signed out',
@@ -95,5 +95,30 @@ export function formatActionLabel(action: string): string {
     'payment.recorded': 'Customer payment recorded',
     'payment.voided': 'Payment voided',
   };
+  const mapSw: Record<string, string> = {
+    'auth.registered': 'Akaunti ya mmiliki imesajiliwa',
+    'auth.login': 'Ameingia',
+    'auth.logout': 'Ametoka',
+    'farm.created': 'Shamba limeundwa',
+    'farm.updated': 'Mipangilio ya shamba imesasishwa',
+    'farm.archived': 'Shamba limehifadhiwa',
+    'invitation.created': 'Msaidizi amealikwa',
+    'invitation.accepted': 'Msaidizi amejiunga na shamba',
+    'invitation.revoked': 'Mwaliko umeghairiwa',
+    'member.permissions_updated': 'Ruhusa za msaidizi zimesasishwa',
+    'member.status_updated': 'Hali ya ufikiaji wa msaidizi imebadilishwa',
+    'animal.created': 'Ng’ombe ameongezwa kwenye mifugo',
+    'animal.updated': 'Wasifu wa ng’ombe umesasishwa',
+    'animal.archived': 'Ng’ombe amehifadhiwa',
+    'milk.recorded': 'Uzalishaji wa maziwa umerekodiwa',
+    'milk.corrected': 'Rekodi ya maziwa imesahihishwa',
+    'customer.created': 'Mteja ameongezwa',
+    'customer.updated': 'Mteja amesasishwa',
+    'delivery.recorded': 'Usambazaji wa maziwa umerekodiwa',
+    'delivery.updated': 'Usambazaji wa maziwa umesasishwa',
+    'payment.recorded': 'Malipo ya mteja yamerekodiwa',
+    'payment.voided': 'Malipo yamebatilishwa',
+  };
+  const map = locale === 'sw' ? mapSw : mapEn;
   return map[action] ?? action.replace(/[._]/g, ' ');
 }

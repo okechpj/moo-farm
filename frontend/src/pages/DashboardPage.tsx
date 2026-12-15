@@ -11,12 +11,13 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { AlertBanner, Badge, Card, InitialsAvatar } from '../components/ui';
-import { useT } from '../i18n/translations';
+import { tFmt, useT } from '../i18n/translations';
 import { apiRequest } from '../lib/apiClient';
 import {
   formatActionLabel,
   formatKes,
   formatLitres,
+  formatNairobiDate,
   formatNairobiDateTime,
 } from '../lib/formatters';
 import { useAuthStore } from '../stores/authStore';
@@ -24,6 +25,7 @@ import { FarmDashboardData } from '../types/api';
 
 export function DashboardPage() {
   const t = useT();
+  const locale = useAuthStore((s) => s.locale);
   const isOnline = useAuthStore((s) => s.isOnline);
   const activeMembership = useAuthStore((s) => s.getActiveMembership());
   const farmId = activeMembership?.farmId;
@@ -37,7 +39,7 @@ export function DashboardPage() {
   if (!farmId) {
     return (
       <Card>
-        <p className="text-slate-700">No active farm selected.</p>
+        <p className="text-slate-700">{t.dashboard.noActiveFarm}</p>
       </Card>
     );
   }
@@ -58,8 +60,8 @@ export function DashboardPage() {
     return (
       <AlertBanner
         tone="error"
-        title="Could not load farm dashboard"
-        message={error instanceof Error ? error.message : 'Please try refreshing.'}
+        title={t.dashboard.loadErrorTitle}
+        message={error instanceof Error ? error.message : t.dashboard.loadErrorFallback}
       />
     );
   }
@@ -72,8 +74,8 @@ export function DashboardPage() {
       {!isOnline && (
         <AlertBanner
           tone="info"
-          title="Offline Mode"
-          message="Showing cached farm data from this device. Any milk, cow, delivery, or payment entries you save will sync automatically when you reconnect."
+          title={t.dashboard.offlineTitle}
+          message={t.dashboard.offlineMessage}
         />
       )}
 
@@ -86,12 +88,14 @@ export function DashboardPage() {
             </p>
             <p className="mt-1 text-3xl font-extrabold">
               {formatLitres(data.milkToday.totalLitres)}
-              <span className="ml-2 text-sm font-semibold text-emerald-100">today&apos;s milk</span>
+              <span className="ml-2 text-sm font-semibold text-emerald-100">
+                {t.dashboard.todaysMilk}
+              </span>
             </p>
             <p className="mt-1 text-sm text-emerald-100">
-              Morning: {formatLitres(data.milkToday.morningLitres)} • Evening:{' '}
-              {formatLitres(data.milkToday.eveningLitres)} • For sale:{' '}
-              {formatLitres(data.milkToday.availableForSaleLitres)}
+              {t.dashboard.morning}: {formatLitres(data.milkToday.morningLitres)} •{' '}
+              {t.dashboard.evening}: {formatLitres(data.milkToday.eveningLitres)} •{' '}
+              {t.dashboard.forSale}: {formatLitres(data.milkToday.availableForSaleLitres)}
             </p>
           </div>
 
@@ -109,7 +113,9 @@ export function DashboardPage() {
           )}
           <span className="inline-flex items-center gap-1">
             <Calendar className="h-3.5 w-3.5" />
-            {data.clock.nairobiLabel}
+            {locale === 'sw' && data.clock.nairobiDate
+              ? formatNairobiDate(data.clock.nairobiDate, locale)
+              : data.clock.nairobiLabel}
           </span>
         </div>
 
@@ -121,7 +127,7 @@ export function DashboardPage() {
               className="flex items-center justify-center gap-2 min-h-[48px] rounded-xl bg-white text-[#14532d] font-extrabold text-sm hover:bg-emerald-50"
             >
               <Droplets className="h-4 w-4" />
-              Record Milk
+              {t.dashboard.recordMilk}
             </Link>
           )}
           {perms.has('deliveries.create') && (
@@ -130,7 +136,7 @@ export function DashboardPage() {
               className="flex items-center justify-center gap-2 min-h-[48px] rounded-xl bg-white/15 text-white border border-white/25 font-bold text-sm hover:bg-white/20"
             >
               <Truck className="h-4 w-4" />
-              Log Delivery
+              {t.dashboard.logDelivery}
             </Link>
           )}
         </div>
@@ -141,16 +147,27 @@ export function DashboardPage() {
         <AlertBanner
           key={alert.animalId}
           tone="warning"
-          title={`Milk Drop Alert: ${alert.animalName}`}
-          message={alert.message}
+          title={tFmt(t.dashboard.milkDropAlertTitle, { name: alert.animalName })}
+          message={tFmt(t.dashboard.milkDropAlertMessage, {
+            name: alert.animalName,
+            tag: alert.tagNumber,
+            recent: alert.recentAvgLitres,
+            drop: alert.dropPercent,
+            days: alert.baselineDaysUsed,
+            baseline: alert.baselineAvgLitres,
+          })}
         />
       ))}
 
       {data.deliveriesToday.isSupplyShortage && (
         <AlertBanner
           tone="warning"
-          title="Milk Supply Shortage Today"
-          message={`Customer daily commitments (${formatLitres(data.deliveriesToday.expectedDemandLitres)}) exceed milk available for sale (${formatLitres(data.milkToday.availableForSaleLitres)}) by ${formatLitres(data.deliveriesToday.supplyShortageLitres)}.`}
+          title={t.dashboard.supplyShortageTitle}
+          message={tFmt(t.dashboard.supplyShortageMessage, {
+            demand: formatLitres(data.deliveriesToday.expectedDemandLitres),
+            available: formatLitres(data.milkToday.availableForSaleLitres),
+            shortage: formatLitres(data.deliveriesToday.supplyShortageLitres),
+          })}
         />
       )}
 
@@ -165,10 +182,13 @@ export function DashboardPage() {
                   <h2 className="text-lg font-extrabold text-slate-900">
                     {data.herd.primaryCow.name}
                   </h2>
-                  <Badge tone="green">{data.herd.primaryCow.status}</Badge>
+                  <Badge tone="green">
+                    {t.statuses.animal[data.herd.primaryCow.status] ?? data.herd.primaryCow.status}
+                  </Badge>
                 </div>
                 <p className="text-xs text-slate-600">
-                  Tag {data.herd.primaryCow.tagNumber} • {data.herd.primaryCow.breed}
+                  {tFmt(t.dashboard.tagPrefix, { tag: data.herd.primaryCow.tagNumber })} •{' '}
+                  {data.herd.primaryCow.breed}
                 </p>
               </div>
             </div>
@@ -176,7 +196,7 @@ export function DashboardPage() {
               to="/cows"
               className="rounded-xl bg-[#e6f2ea] px-4 py-2 text-xs font-bold text-[#14532d]"
             >
-              View Profile
+              {t.dashboard.viewProfile}
             </Link>
           </div>
         </Card>
@@ -184,10 +204,10 @@ export function DashboardPage() {
         <Card className="border-dashed border-2 border-[#1b6b3a]/30 bg-white">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-slate-900">Add your first dairy cow</h2>
-              <p className="text-sm text-slate-600">
-                Create a cow profile to start logging morning and evening milk.
-              </p>
+              <h2 className="text-base font-bold text-slate-900">
+                {t.dashboard.addFirstCowTitle}
+              </h2>
+              <p className="text-sm text-slate-600">{t.dashboard.addFirstCowSubtitle}</p>
             </div>
             {perms.has('animals.create') && (
               <Link
@@ -195,7 +215,7 @@ export function DashboardPage() {
                 className="inline-flex items-center gap-2 rounded-xl bg-[#1b6b3a] px-4 py-2.5 text-sm font-bold text-white"
               >
                 <Plus className="h-4 w-4" />
-                Add Cow
+                {t.dashboard.addCow}
               </Link>
             )}
           </div>
@@ -204,16 +224,19 @@ export function DashboardPage() {
         <Card>
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-xs font-semibold text-slate-500">Herd Overview</p>
+              <p className="text-xs font-semibold text-slate-500">{t.dashboard.herdOverview}</p>
               <p className="text-xl font-extrabold text-slate-900">
-                {data.herd.totalActiveCows} Active Cows ({data.herd.milkingCowsCount} Milking)
+                {tFmt(t.dashboard.herdCounts, {
+                  active: data.herd.totalActiveCows,
+                  milking: data.herd.milkingCowsCount,
+                })}
               </p>
             </div>
             <Link
               to="/cows"
               className="rounded-xl bg-[#e6f2ea] px-4 py-2 text-xs font-bold text-[#14532d]"
             >
-              View Herd
+              {t.dashboard.viewHerd}
             </Link>
           </div>
         </Card>
@@ -227,16 +250,18 @@ export function DashboardPage() {
               <Truck className="h-6 w-6" />
             </div>
             <div>
-              <p className="text-xs font-semibold text-slate-500">Deliveries Today</p>
+              <p className="text-xs font-semibold text-slate-500">{t.dashboard.deliveriesToday}</p>
               <p className="text-xl font-extrabold text-slate-900">
-                {data.deliveriesToday.completedCount} done
+                {tFmt(t.dashboard.deliveriesDone, { count: data.deliveriesToday.completedCount })}
                 {data.deliveriesToday.pendingCount > 0
-                  ? ` • ${data.deliveriesToday.pendingCount} pending`
+                  ? ` • ${tFmt(t.dashboard.deliveriesPending, { count: data.deliveriesToday.pendingCount })}`
                   : ''}
               </p>
               <p className="text-xs text-slate-500">
-                {formatLitres(data.deliveriesToday.deliveredLitres)} delivered of{' '}
-                {formatLitres(data.deliveriesToday.expectedDemandLitres)} expected
+                {tFmt(t.dashboard.deliveriesProgress, {
+                  delivered: formatLitres(data.deliveriesToday.deliveredLitres),
+                  expected: formatLitres(data.deliveriesToday.expectedDemandLitres),
+                })}
               </p>
             </div>
           </div>
@@ -249,12 +274,16 @@ export function DashboardPage() {
                 <Banknote className="h-6 w-6" />
               </div>
               <div>
-                <p className="text-xs font-semibold text-slate-500">Outstanding Balances</p>
+                <p className="text-xs font-semibold text-slate-500">
+                  {t.dashboard.outstandingBalances}
+                </p>
                 <p className="text-xl font-extrabold text-slate-900">
                   {formatKes(data.outstandingBalances.totalOutstandingKes)}
                 </p>
                 <p className="text-xs text-slate-500">
-                  {data.outstandingBalances.customersWithBalanceCount} customer(s) with balance
+                  {tFmt(t.dashboard.customersWithBalance, {
+                    count: data.outstandingBalances.customersWithBalanceCount,
+                  })}
                 </p>
               </div>
             </div>
@@ -271,17 +300,19 @@ export function DashboardPage() {
                 <div>
                   <p className="text-xs font-semibold text-slate-500">{t.dashboard.activeTeam}</p>
                   <p className="text-xl font-extrabold text-slate-900">
-                    {data.team.activeMembersCount} active
+                    {tFmt(t.dashboard.activeMembers, { count: data.team.activeMembersCount })}
                   </p>
                   {data.team.pendingInvitationsCount !== null && (
                     <p className="text-xs text-slate-500">
-                      {data.team.pendingInvitationsCount} pending invite(s)
+                      {tFmt(t.dashboard.pendingInvitesCount, {
+                        count: data.team.pendingInvitationsCount,
+                      })}
                     </p>
                   )}
                 </div>
               </div>
               <Link to="/settings?tab=team" className="text-xs font-bold text-[#1b6b3a]">
-                Manage
+                {t.dashboard.manage}
               </Link>
             </div>
           </Card>
@@ -297,7 +328,7 @@ export function DashboardPage() {
               {t.dashboard.recentActivity}
             </h2>
             <Link to="/settings?tab=audit" className="text-xs font-bold text-[#1b6b3a]">
-              View all
+              {t.dashboard.viewAll}
             </Link>
           </div>
 
@@ -309,14 +340,14 @@ export function DashboardPage() {
                 <div key={item.id} className="py-3 flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-slate-900">
-                      {formatActionLabel(item.action)}
+                      {formatActionLabel(item.action, locale)}
                     </p>
                     <p className="text-xs text-slate-500">
-                      By {item.actorName}
+                      {tFmt(t.dashboard.byActor, { name: item.actorName })}
                       {item.actorPhone ? ` (${item.actorPhone})` : ''}
                     </p>
                   </div>
-                  <Badge tone="slate">{formatNairobiDateTime(item.createdAt)}</Badge>
+                  <Badge tone="slate">{formatNairobiDateTime(item.createdAt, locale)}</Badge>
                 </div>
               ))}
             </div>

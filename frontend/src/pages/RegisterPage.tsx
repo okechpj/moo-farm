@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react';
 import { AlertBanner, Button, Card, Input } from '../components/ui';
 import { useT } from '../i18n/translations';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
+import { updatePreferredLocale } from '../lib/localeSync';
 import { useAuthStore } from '../stores/authStore';
 import { AuthSessionPayload } from '../types/api';
 
@@ -11,6 +12,7 @@ export function RegisterPage() {
   const t = useT();
   const navigate = useNavigate();
   const setSession = useAuthStore((s) => s.setSession);
+  const chosenLocale = useAuthStore((s) => s.locale);
 
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -39,13 +41,12 @@ export function RegisterPage() {
         },
       });
       setSession(data);
+      if (chosenLocale !== data.user.preferredLocale) {
+        void updatePreferredLocale(chosenLocale);
+      }
       navigate('/', { replace: true });
     } catch (err) {
-      setError(
-        err instanceof ApiClientError
-          ? err.message
-          : 'Could not create account. Please check your details.',
-      );
+      setError(err instanceof ApiClientError ? err.message : t.auth.registerError);
     } finally {
       setLoading(false);
     }
@@ -59,7 +60,7 @@ export function RegisterPage() {
           className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#1b6b3a]"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to Sign In
+          {t.auth.backToSignIn}
         </Link>
 
         <Card>
@@ -87,7 +88,7 @@ export function RegisterPage() {
               label={t.auth.phoneLabel}
               type="tel"
               placeholder="0712 345 678"
-              hint="Kenyan mobile number (07XX or 01XX)."
+              hint={t.auth.phoneHint}
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               required
@@ -104,7 +105,7 @@ export function RegisterPage() {
             <Input
               label={t.auth.passwordLabel}
               type="password"
-              placeholder="At least 8 characters"
+              placeholder={t.auth.passwordMinPlaceholder}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               minLength={8}
@@ -113,7 +114,7 @@ export function RegisterPage() {
 
             <div className="pt-2 border-t border-slate-100 space-y-4">
               <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Your First Farm
+                {t.auth.yourFirstFarm}
               </p>
 
               <Input
