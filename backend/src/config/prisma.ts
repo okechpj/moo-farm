@@ -7,6 +7,10 @@ export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient({
     log: env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
+    transactionOptions: {
+      maxWait: 15_000,
+      timeout: 30_000,
+    },
   });
 
 if (env.NODE_ENV !== 'production') {
