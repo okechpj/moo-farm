@@ -1,7 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router-dom';
-import { Check, Copy, Plus, Shield, Trash2, UserPlus } from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  AlertTriangle,
+  Archive,
+  Check,
+  Copy,
+  Plus,
+  Shield,
+  Trash2,
+  UserMinus,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import { AlertBanner, Badge, Button, Card, InitialsAvatar, Input } from '../components/ui';
 import { getTranslations, tFmt, useT } from '../i18n/translations';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
@@ -15,18 +26,21 @@ import {
   FarmMemberItem,
   FarmMembership,
   LocaleCode,
+  UserProfile,
 } from '../types/api';
 
 type TabKey = 'farm' | 'team' | 'audit' | 'account';
 
 export function SettingsPage() {
   const t = useT();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const user = useAuthStore((s) => s.user);
   const locale = useAuthStore((s) => s.locale);
   const configurablePermissions = useAuthStore((s) => s.configurablePermissions);
+  const updateUser = useAuthStore((s) => s.updateUser);
   const updateMemberships = useAuthStore((s) => s.updateMemberships);
   const activeMembership = useAuthStore((s) => s.getActiveMembership());
 
@@ -64,6 +78,86 @@ export function SettingsPage() {
     tone: 'success' | 'error';
     msg: string;
   } | null>(null);
+
+  // Keep farm form synchronized when active farm switches or updates
+  useEffect(() => {
+    if (!activeMembership) return;
+    setFarmName(activeMembership.farm.name);
+    setFarmLocation(activeMembership.farm.location ?? '');
+    setDropThreshold(String(activeMembership.farm.milkDropAlertThresholdPct));
+    setBaselineDays(String(activeMembership.farm.milkDropBaselineDays));
+  }, [
+    activeMembership?.farmId,
+    activeMembership?.farm.name,
+    activeMembership?.farm.location,
+    activeMembership?.farm.milkDropAlertThresholdPct,
+    activeMembership?.farm.milkDropBaselineDays,
+  ]);
+
+  // Archive Farm Modal State
+  const [archiveFarmModalOpen, setArchiveFarmModalOpen] = useState(false);
+  const [archiveConfirmName, setArchiveConfirmName] = useState('');
+  const [archiveFarmError, setArchiveFarmError] = useState<string | null>(null);
+
+  const archiveFarmMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ archived: boolean; farmId: string }>(`/farms/${farmId}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: async () => {
+      const archivedName = activeMembership?.farm.name ?? '';
+      const list = await apiRequest<{ farms: FarmMembership[] }>('/farms', { skipCache: true });
+      setArchiveFarmModalOpen(false);
+      setArchiveConfirmName('');
+      setArchiveFarmError(null);
+      updateMemberships(list.farms);
+      queryClient.clear();
+      if (list.farms.length === 0) {
+        navigate('/create-farm', { replace: true });
+      } else {
+        setFarmFeedback({
+          tone: 'success',
+          msg: tFmt(t.settings.farmArchivedSuccess, { name: archivedName }),
+        });
+      }
+    },
+    onError: (err) => {
+      setArchiveFarmError(err instanceof ApiClientError ? err.message : t.settings.farmArchiveError);
+    },
+  });
+
+  // Profile Edit State (PATCH /auth/me)
+  const [profileFullName, setProfileFullName] = useState(user?.fullName ?? '');
+  const [profileFeedback, setProfileFeedback] = useState<{
+    tone: 'success' | 'error';
+    msg: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (user?.fullName !== undefined) {
+      setProfileFullName(user.fullName);
+    }
+  }, [user?.fullName]);
+
+  const updateProfileMutation = useMutation({
+    mutationFn: (fullName: string) =>
+      apiRequest<{ user: UserProfile }>('/auth/me', {
+        method: 'PATCH',
+        body: { fullName },
+      }),
+    onSuccess: (res) => {
+      if (res?.user) {
+        updateUser(res.user);
+      }
+      setProfileFeedback({ tone: 'success', msg: t.settings.profileSaved });
+    },
+    onError: (err) => {
+      setProfileFeedback({
+        tone: 'error',
+        msg: err instanceof ApiClientError ? err.message : t.settings.profileSaveError,
+      });
+    },
+  });
 
   const updateFarmMutation = useMutation({
     mutationFn: () =>
@@ -194,6 +288,13 @@ export function SettingsPage() {
     },
   });
 
+  const [teamFeedback, setTeamFeedback] = useState<{
+    tone: 'success' | 'error';
+    msg: string;
+  } | null>(null);
+  const [removingMember, setRemovingMember] = useState<FarmMemberItem | null>(null);
+  const [removeMemberError, setRemoveMemberError] = useState<string | null>(null);
+
   const updateStatusMutation = useMutation({
     mutationFn: ({
       membershipId,
@@ -201,14 +302,43 @@ export function SettingsPage() {
     }: {
       membershipId: string;
       status: 'ACTIVE' | 'SUSPENDED' | 'REMOVED';
+      memberName: string;
     }) =>
       apiRequest(`/farms/${farmId}/members/${membershipId}/status`, {
         method: 'PATCH',
         body: { status },
       }),
-    onSuccess: () => {
+    onSuccess: (_res, variables) => {
       queryClient.invalidateQueries({ queryKey: ['farm-members', farmId] });
       queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+      queryClient.invalidateQueries({ queryKey: ['farm-audit', farmId] });
+
+      if (variables.status === 'REMOVED') {
+        setRemovingMember(null);
+        setRemoveMemberError(null);
+        setTeamFeedback({
+          tone: 'success',
+          msg: tFmt(t.settings.memberRemovedSuccess, { name: variables.memberName }),
+        });
+      } else if (variables.status === 'SUSPENDED') {
+        setTeamFeedback({
+          tone: 'success',
+          msg: tFmt(t.settings.memberSuspendedSuccess, { name: variables.memberName }),
+        });
+      } else {
+        setTeamFeedback({
+          tone: 'success',
+          msg: tFmt(t.settings.memberReactivatedSuccess, { name: variables.memberName }),
+        });
+      }
+    },
+    onError: (err, variables) => {
+      const msg = err instanceof ApiClientError ? err.message : t.settings.memberStatusError;
+      if (variables.status === 'REMOVED') {
+        setRemoveMemberError(msg);
+      } else {
+        setTeamFeedback({ tone: 'error', msg });
+      }
     },
   });
 
@@ -351,6 +481,31 @@ export function SettingsPage() {
               </Link>
             </div>
           </Card>
+
+          <Card className="border-red-200 bg-red-50/30">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <h3 className="flex items-center gap-2 font-bold text-red-900">
+                  <Archive className="h-4 w-4 text-red-600 shrink-0" />
+                  {t.settings.archiveFarmTitle}
+                </h3>
+                <p className="text-sm text-red-800/80 mt-0.5">{t.settings.archiveFarmDesc}</p>
+              </div>
+              <Button
+                type="button"
+                size="md"
+                variant="danger"
+                onClick={() => {
+                  setArchiveConfirmName('');
+                  setArchiveFarmError(null);
+                  setArchiveFarmModalOpen(true);
+                }}
+              >
+                <Archive className="h-4 w-4" />
+                {t.settings.archiveFarmBtn}
+              </Button>
+            </div>
+          </Card>
         </div>
       )}
 
@@ -475,6 +630,11 @@ export function SettingsPage() {
           {/* Active Members List */}
           <Card>
             <h2 className="text-lg font-bold text-slate-900 mb-3">{t.settings.farmTeamTitle}</h2>
+            {teamFeedback && (
+              <div className="mb-3">
+                <AlertBanner tone={teamFeedback.tone} message={teamFeedback.msg} />
+              </div>
+            )}
             {membersQuery.isLoading ? (
               <p className="text-sm text-slate-500">{t.settings.loadingTeam}</p>
             ) : (
@@ -543,19 +703,26 @@ export function SettingsPage() {
                             </div>
                           </div>
 
-                          <div className="flex gap-2">
+                          <div className="flex flex-wrap gap-2">
                             {member.status === 'ACTIVE' ? (
                               <Button
                                 type="button"
                                 size="md"
                                 variant="outline"
-                                loading={updateStatusMutation.isPending}
-                                onClick={() =>
+                                loading={
+                                  updateStatusMutation.isPending &&
+                                  updateStatusMutation.variables?.membershipId ===
+                                    member.membershipId &&
+                                  updateStatusMutation.variables?.status === 'SUSPENDED'
+                                }
+                                onClick={() => {
+                                  setTeamFeedback(null);
                                   updateStatusMutation.mutate({
                                     membershipId: member.membershipId,
                                     status: 'SUSPENDED',
-                                  })
-                                }
+                                    memberName: member.user.fullName,
+                                  });
+                                }}
                               >
                                 {t.settings.suspendAccess}
                               </Button>
@@ -564,17 +731,39 @@ export function SettingsPage() {
                                 type="button"
                                 size="md"
                                 variant="secondary"
-                                loading={updateStatusMutation.isPending}
-                                onClick={() =>
+                                loading={
+                                  updateStatusMutation.isPending &&
+                                  updateStatusMutation.variables?.membershipId ===
+                                    member.membershipId &&
+                                  updateStatusMutation.variables?.status === 'ACTIVE'
+                                }
+                                onClick={() => {
+                                  setTeamFeedback(null);
                                   updateStatusMutation.mutate({
                                     membershipId: member.membershipId,
                                     status: 'ACTIVE',
-                                  })
-                                }
+                                    memberName: member.user.fullName,
+                                  });
+                                }}
                               >
                                 {t.settings.reactivateAccess}
                               </Button>
                             )}
+
+                            <Button
+                              type="button"
+                              size="md"
+                              variant="outline"
+                              className="border-red-200 text-red-700 hover:bg-red-50"
+                              onClick={() => {
+                                setTeamFeedback(null);
+                                setRemoveMemberError(null);
+                                setRemovingMember(member);
+                              }}
+                            >
+                              <UserMinus className="h-4 w-4" />
+                              {t.settings.removeAssistantBtn}
+                            </Button>
                           </div>
                         </div>
                       )}
@@ -693,6 +882,50 @@ export function SettingsPage() {
             </div>
 
             <div className="mt-5 pt-4 border-t border-slate-100 space-y-3">
+              <h3 className="text-sm font-bold text-slate-900">{t.settings.profileSectionTitle}</h3>
+
+              {profileFeedback && (
+                <AlertBanner tone={profileFeedback.tone} message={profileFeedback.msg} />
+              )}
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const trimmed = profileFullName.trim();
+                  if (trimmed.length < 2) {
+                    setProfileFeedback({ tone: 'error', msg: t.settings.profileNameMinError });
+                    return;
+                  }
+                  setProfileFeedback(null);
+                  updateProfileMutation.mutate(trimmed);
+                }}
+                className="space-y-3"
+              >
+                <Input
+                  id="account-full-name"
+                  label={t.settings.profileFullNameLabel}
+                  placeholder={t.settings.profileFullNamePlaceholder}
+                  value={profileFullName}
+                  onChange={(e) => setProfileFullName(e.target.value)}
+                  minLength={2}
+                  maxLength={120}
+                  required
+                />
+                <Button
+                  type="submit"
+                  size="md"
+                  loading={updateProfileMutation.isPending}
+                  disabled={
+                    profileFullName.trim().length < 2 ||
+                    profileFullName.trim() === user.fullName.trim()
+                  }
+                >
+                  {t.settings.saveProfileBtn}
+                </Button>
+              </form>
+            </div>
+
+            <div className="mt-5 pt-4 border-t border-slate-100 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-bold text-slate-900">{t.settings.languageTitle}</p>
@@ -741,6 +974,172 @@ export function SettingsPage() {
               ))}
             </div>
           </Card>
+        </div>
+      )}
+
+      {/* Archive Farm Confirmation Modal */}
+      {archiveFarmModalOpen && activeMembership && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="archive-farm-modal-title"
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white p-5 safe-bottom"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h2
+                id="archive-farm-modal-title"
+                className="flex items-center gap-2 text-lg font-extrabold text-red-900"
+              >
+                <AlertTriangle className="h-5 w-5 text-red-600 shrink-0" />
+                {tFmt(t.settings.archiveFarmModalTitle, { name: activeMembership.farm.name })}
+              </h2>
+              <button
+                type="button"
+                aria-label={t.common.close}
+                onClick={() => setArchiveFarmModalOpen(false)}
+                className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              <AlertBanner
+                tone="warning"
+                message={tFmt(t.settings.archiveFarmModalWarning, {
+                  name: activeMembership.farm.name,
+                })}
+              />
+
+              {archiveFarmError && <AlertBanner tone="error" message={archiveFarmError} />}
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (
+                    archiveConfirmName.trim().toLowerCase() !==
+                    activeMembership.farm.name.trim().toLowerCase()
+                  ) {
+                    return;
+                  }
+                  setArchiveFarmError(null);
+                  archiveFarmMutation.mutate();
+                }}
+                className="space-y-4"
+              >
+                <Input
+                  id="archive-farm-confirm-input"
+                  label={tFmt(t.settings.archiveFarmConfirmLabel, {
+                    name: activeMembership.farm.name,
+                  })}
+                  placeholder={activeMembership.farm.name}
+                  value={archiveConfirmName}
+                  onChange={(e) => setArchiveConfirmName(e.target.value)}
+                  autoComplete="off"
+                  required
+                />
+
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="flex-1"
+                    onClick={() => setArchiveFarmModalOpen(false)}
+                  >
+                    {t.common.cancel}
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant="danger"
+                    className="flex-1"
+                    loading={archiveFarmMutation.isPending}
+                    disabled={
+                      archiveConfirmName.trim().toLowerCase() !==
+                      activeMembership.farm.name.trim().toLowerCase()
+                    }
+                  >
+                    {t.settings.archiveFarmConfirmBtn}
+                  </Button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Permanently Remove Assistant Confirmation Modal */}
+      {removingMember && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="remove-assistant-modal-title"
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white p-5 safe-bottom"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h2
+                id="remove-assistant-modal-title"
+                className="flex items-center gap-2 text-lg font-extrabold text-red-900"
+              >
+                <UserMinus className="h-5 w-5 text-red-600 shrink-0" />
+                {tFmt(t.settings.removeAssistantModalTitle, {
+                  name: removingMember.user.fullName,
+                })}
+              </h2>
+              <button
+                type="button"
+                aria-label={t.common.close}
+                onClick={() => setRemovingMember(null)}
+                className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              <AlertBanner
+                tone="warning"
+                message={tFmt(t.settings.removeAssistantModalWarning, {
+                  name: removingMember.user.fullName,
+                  phone: removingMember.user.phone,
+                  farm: activeMembership?.farm.name ?? '',
+                })}
+              />
+
+              {removeMemberError && <AlertBanner tone="error" message={removeMemberError} />}
+
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="flex-1"
+                  onClick={() => setRemovingMember(null)}
+                >
+                  {t.common.cancel}
+                </Button>
+                <Button
+                  type="button"
+                  variant="danger"
+                  className="flex-1"
+                  loading={
+                    updateStatusMutation.isPending &&
+                    updateStatusMutation.variables?.status === 'REMOVED'
+                  }
+                  onClick={() => {
+                    setRemoveMemberError(null);
+                    updateStatusMutation.mutate({
+                      membershipId: removingMember.membershipId,
+                      status: 'REMOVED',
+                      memberName: removingMember.user.fullName,
+                    });
+                  }}
+                >
+                  {t.settings.removeAssistantConfirmBtn}
+                </Button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

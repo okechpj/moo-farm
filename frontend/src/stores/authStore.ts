@@ -185,6 +185,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       } catch {
         // ignore
       }
+    } else {
+      try {
+        localStorage.removeItem(ACTIVE_FARM_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
     }
 
     set({ memberships, activeFarmId: nextFarmId });

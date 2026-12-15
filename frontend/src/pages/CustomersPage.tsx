@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  Ban,
   Banknote,
   Check,
   Edit3,
@@ -27,6 +28,8 @@ import {
   CustomerStatementData,
   CustomerStatus,
   DailyChecklistResponse,
+  DeliveryStatus,
+  MilkDeliveryItem,
   PaymentItem,
   PaymentMethod,
 } from '../types/api';
@@ -44,6 +47,7 @@ export function CustomersPage() {
 
   const canManageCustomers = perms.has('customers.manage');
   const canCreateDelivery = perms.has('deliveries.create');
+  const canUpdateDelivery = perms.has('deliveries.update');
   const canViewPayments = perms.has('payments.view');
   const canCreatePayments = perms.has('payments.create');
   const canVoidPayments = perms.has('payments.manage');
@@ -219,6 +223,193 @@ export function CustomersPage() {
         tone: 'error',
         msg: err instanceof ApiClientError ? err.message : t.customers.deliveryError,
       });
+    },
+  });
+
+  // Edit / Cancel Delivery modals (PATCH /farms/:farmId/deliveries/:deliveryId)
+  const [editingDelivery, setEditingDelivery] = useState<MilkDeliveryItem | null>(null);
+  const [editDeliveryQty, setEditDeliveryQty] = useState('');
+  const [editDeliveryStatus, setEditDeliveryStatus] = useState<'DELIVERED' | 'PENDING'>('DELIVERED');
+  const [editDeliveryNotes, setEditDeliveryNotes] = useState('');
+  const [editDeliveryError, setEditDeliveryError] = useState<string | null>(null);
+
+  const [cancellingDelivery, setCancellingDelivery] = useState<MilkDeliveryItem | null>(null);
+  const [cancelDeliveryError, setCancelDeliveryError] = useState<string | null>(null);
+
+  function openEditDelivery(delivery: MilkDeliveryItem) {
+    setEditingDelivery(delivery);
+    setEditDeliveryQty(String(delivery.quantityLitres));
+    setEditDeliveryStatus(delivery.deliveryStatus === 'PENDING' ? 'PENDING' : 'DELIVERED');
+    setEditDeliveryNotes(delivery.notes ?? '');
+    setEditDeliveryError(null);
+  }
+
+  function openCancelDelivery(delivery: MilkDeliveryItem) {
+    setCancellingDelivery(delivery);
+    setCancelDeliveryError(null);
+  }
+
+  const updateDeliveryMutation = useMutation({
+    mutationFn: (params: {
+      delivery: MilkDeliveryItem;
+      mode: 'edit' | 'cancel';
+      body: {
+        quantityLitres?: number;
+        deliveryStatus?: DeliveryStatus;
+        notes?: string | null;
+      };
+    }) => {
+      const { delivery, mode, body } = params;
+      const customerName = delivery.customer?.name ?? t.common.customer;
+      const nextQty = body.quantityLitres ?? delivery.quantityLitres;
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'MilkDelivery',
+        operation: 'UPDATE',
+        entityId: delivery.id,
+        baseVersion: delivery.version,
+        payload: body,
+        label:
+          mode === 'cancel'
+            ? tFmt(t.customers.syncLabelCancelDelivery, { name: customerName })
+            : tFmt(t.customers.syncLabelUpdateDelivery, {
+                qty: nextQty,
+                name: customerName,
+              }),
+        onlineRequest: () =>
+          apiRequest<{ delivery: MilkDeliveryItem }>(
+            `/farms/${farmId}/deliveries/${delivery.id}`,
+            {
+              method: 'PATCH',
+              body,
+            },
+          ),
+        onOptimisticQueue: async () => {
+          const applyChecklistPatch = (prev: DailyChecklistResponse | null | undefined) => {
+            if (!prev) return null;
+            const nextChecklist = prev.checklist.map((item) => {
+              if (item.customerId !== delivery.customerId) return item;
+              const nextDeliveries =
+                body.deliveryStatus === 'CANCELLED'
+                  ? item.deliveries.filter((d) => d.id !== delivery.id)
+                  : item.deliveries.map((d) => {
+                      if (d.id !== delivery.id) return d;
+                      const updatedQty =
+                        body.quantityLitres !== undefined
+                          ? Number(body.quantityLitres.toFixed(2))
+                          : d.quantityLitres;
+                      const updatedTotal = Number((updatedQty * d.unitPriceKes).toFixed(2));
+                      return {
+                        ...d,
+                        quantityLitres: updatedQty,
+                        totalAmountKes: updatedTotal,
+                        deliveryStatus: body.deliveryStatus ?? d.deliveryStatus,
+                        notes: body.notes !== undefined ? body.notes : d.notes,
+                        _pendingSync: true,
+                      };
+                    });
+
+              const deliveredTodayLitres = Number(
+                nextDeliveries
+                  .filter((d) => d.deliveryStatus === 'DELIVERED')
+                  .reduce((sum, d) => sum + d.quantityLitres, 0)
+                  .toFixed(2),
+              );
+              const pendingTodayLitres = Number(
+                nextDeliveries
+                  .filter((d) => d.deliveryStatus === 'PENDING')
+                  .reduce((sum, d) => sum + d.quantityLitres, 0)
+                  .toFixed(2),
+              );
+              const remainingLitres = Math.max(
+                0,
+                Number((item.expectedDailyLitres - deliveredTodayLitres).toFixed(2)),
+              );
+
+              return {
+                ...item,
+                deliveredTodayLitres,
+                pendingTodayLitres,
+                remainingLitres,
+                isFulfilled:
+                  item.expectedDailyLitres > 0
+                    ? deliveredTodayLitres >= item.expectedDailyLitres
+                    : deliveredTodayLitres > 0,
+                deliveries: nextDeliveries,
+              };
+            });
+
+            const totalDelivered = Number(
+              nextChecklist.reduce((sum, item) => sum + item.deliveredTodayLitres, 0).toFixed(2),
+            );
+            const totalPending = Number(
+              nextChecklist.reduce((sum, item) => sum + item.pendingTodayLitres, 0).toFixed(2),
+            );
+
+            return {
+              ...prev,
+              supplyBalance: {
+                ...prev.supplyBalance,
+                deliveredLitres: totalDelivered,
+                pendingDeliveryLitres: totalPending,
+                unfulfilledDemandLitres: Math.max(
+                  0,
+                  Number(
+                    (prev.supplyBalance.totalCustomerDemandLitres - totalDelivered).toFixed(2),
+                  ),
+                ),
+              },
+              checklist: nextChecklist,
+            };
+          };
+
+          queryClient.setQueryData<DailyChecklistResponse>(
+            ['deliveries-checklist', farmId, delivery.deliveryDate],
+            (prev) => applyChecklistPatch(prev) ?? prev,
+          );
+          await patchCachedEndpoint<DailyChecklistResponse>(
+            farmId,
+            `/farms/${farmId}/deliveries/daily-checklist?date=${delivery.deliveryDate}`,
+            (prev) => applyChecklistPatch(prev),
+          );
+        },
+      });
+    },
+    onSuccess: (outcome, variables) => {
+      if (variables.mode === 'cancel') {
+        setCancellingDelivery(null);
+        setCancelDeliveryError(null);
+        setDeliveryFeedback({
+          tone: outcome.queued ? 'info' : 'success',
+          msg: outcome.queued ? t.customers.deliveryCancelledOffline : t.customers.deliveryCancelled,
+        });
+      } else {
+        setEditingDelivery(null);
+        setEditDeliveryError(null);
+        setDeliveryFeedback({
+          tone: outcome.queued ? 'info' : 'success',
+          msg: outcome.queued ? t.customers.deliveryUpdatedOffline : t.customers.deliveryUpdated,
+        });
+      }
+      if (!outcome.queued) {
+        queryClient.invalidateQueries({ queryKey: ['deliveries-checklist', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['customers', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['milk-supply-balance', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+        queryClient.invalidateQueries({ queryKey: ['customer-statement', farmId] });
+      }
+    },
+    onError: (err, variables) => {
+      const fallback =
+        variables.mode === 'cancel'
+          ? t.customers.deliveryCancelError
+          : t.customers.deliveryUpdateError;
+      const msg = err instanceof ApiClientError ? err.message : fallback;
+      if (variables.mode === 'cancel') {
+        setCancelDeliveryError(msg);
+      } else {
+        setEditDeliveryError(msg);
+      }
     },
   });
 
@@ -697,15 +888,28 @@ export function CustomersPage() {
                   )}
 
                   {item.deliveries.length > 0 && (
-                    <div className="rounded-xl bg-[#f6f9f4] px-3 py-2 text-xs text-slate-700 space-y-1">
+                    <div className="rounded-xl bg-[#f6f9f4] px-3 py-2 text-xs text-slate-700 space-y-2">
                       {item.deliveries.map((d) => (
-                        <div key={d.id} className="flex items-center justify-between gap-2">
-                          <span>
-                            {formatLitres(d.quantityLitres)} ({formatKes(d.totalAmountKes)}) •{' '}
-                            {tFmt(t.customers.deliveredBy, { name: d.recordedBy.fullName })}
-                          </span>
-                          <div className="flex items-center gap-1.5">
+                        <div
+                          key={d.id}
+                          className="flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <span>
+                              {formatLitres(d.quantityLitres)} ({formatKes(d.totalAmountKes)}) •{' '}
+                              {tFmt(t.customers.deliveredBy, { name: d.recordedBy.fullName })}
+                            </span>
+                            {d.notes && (
+                              <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                                {d.notes}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
                             {d._pendingSync && <Badge tone="amber">{t.common.pendingSync}</Badge>}
+                            {d.deliveryStatus === 'PENDING' && (
+                              <Badge tone="amber">{t.statuses.delivery.PENDING}</Badge>
+                            )}
                             <Badge
                               tone={
                                 d.paymentStatus === 'PAID'
@@ -717,6 +921,26 @@ export function CustomersPage() {
                             >
                               {t.statuses.payment[d.paymentStatus]}
                             </Badge>
+                            {canUpdateDelivery && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditDelivery(d)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  <Edit3 className="h-3 w-3" />
+                                  {t.customers.editDeliveryBtn}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openCancelDelivery(d)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+                                >
+                                  <Ban className="h-3 w-3" />
+                                  {t.customers.cancelDeliveryBtn}
+                                </button>
+                              </>
+                            )}
                           </div>
                         </div>
                       ))}
@@ -1033,6 +1257,228 @@ export function CustomersPage() {
               )}
             </Card>
           )}
+        </div>
+      )}
+
+      {/* Edit Delivery Modal */}
+      {editingDelivery && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-delivery-modal-title"
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white p-5 safe-bottom"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h2
+                id="edit-delivery-modal-title"
+                className="text-lg font-extrabold text-slate-900"
+              >
+                {tFmt(t.customers.editDeliveryModalTitle, {
+                  name: editingDelivery.customer?.name ?? t.common.customer,
+                })}
+              </h2>
+              <button
+                type="button"
+                aria-label={t.common.close}
+                onClick={() => setEditingDelivery(null)}
+                className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {editDeliveryError && (
+              <div className="mt-3">
+                <AlertBanner tone="error" message={editDeliveryError} />
+              </div>
+            )}
+
+            <div className="mt-3 rounded-xl bg-[#f6f9f4] px-3.5 py-2.5 text-xs text-slate-700 space-y-1">
+              <p className="font-semibold">
+                {tFmt(t.customers.unitPriceSummary, {
+                  price: formatKes(editingDelivery.unitPriceKes),
+                  total: formatKes(
+                    Math.max(0, Number(editDeliveryQty || 0)) * editingDelivery.unitPriceKes,
+                  ),
+                })}
+              </p>
+              {editingDelivery.paidAmountKes > 0 && (
+                <p className="text-amber-800 font-medium">
+                  {tFmt(t.customers.alreadyPaidHint, {
+                    amount: formatKes(editingDelivery.paidAmountKes),
+                  })}
+                </p>
+              )}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setEditDeliveryError(null);
+                updateDeliveryMutation.mutate({
+                  delivery: editingDelivery,
+                  mode: 'edit',
+                  body: {
+                    quantityLitres: Number(editDeliveryQty),
+                    deliveryStatus: editDeliveryStatus,
+                    notes: editDeliveryNotes.trim() || null,
+                  },
+                });
+              }}
+              className="mt-4 space-y-4"
+            >
+              <Input
+                id="edit-delivery-qty"
+                label={t.customers.qtyDeliveredLabel}
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                min="0.1"
+                max="500"
+                value={editDeliveryQty}
+                onChange={(e) => setEditDeliveryQty(e.target.value)}
+                required
+              />
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="edit-delivery-status"
+                  className="block text-sm font-semibold text-slate-800"
+                >
+                  {t.customers.deliveryStatusLabel}
+                </label>
+                <select
+                  id="edit-delivery-status"
+                  value={editDeliveryStatus}
+                  onChange={(e) =>
+                    setEditDeliveryStatus(e.target.value as 'DELIVERED' | 'PENDING')
+                  }
+                  className="w-full min-h-[48px] rounded-xl border-2 border-slate-200 bg-white px-3.5 text-base font-medium text-slate-900 focus:border-[#1b6b3a] focus:outline-none"
+                >
+                  <option value="DELIVERED">{t.statuses.delivery.DELIVERED}</option>
+                  <option value="PENDING">{t.statuses.delivery.PENDING}</option>
+                </select>
+              </div>
+
+              <Input
+                id="edit-delivery-notes"
+                label={t.customers.notesOptionalLabel}
+                placeholder={t.customers.deliveryNotesPlaceholder}
+                maxLength={500}
+                value={editDeliveryNotes}
+                onChange={(e) => setEditDeliveryNotes(e.target.value)}
+              />
+
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="flex-1"
+                  onClick={() => setEditingDelivery(null)}
+                >
+                  {t.common.cancel}
+                </Button>
+                <Button
+                  type="submit"
+                  loading={
+                    updateDeliveryMutation.isPending &&
+                    updateDeliveryMutation.variables?.mode === 'edit'
+                  }
+                  className="flex-1"
+                >
+                  {t.common.saveChanges}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Cancel Delivery Confirmation Modal */}
+      {cancellingDelivery && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cancel-delivery-modal-title"
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white p-5 safe-bottom"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h2
+                id="cancel-delivery-modal-title"
+                className="flex items-center gap-2 text-lg font-extrabold text-red-900"
+              >
+                <Ban className="h-5 w-5 text-red-600 shrink-0" />
+                {tFmt(t.customers.cancelDeliveryModalTitle, {
+                  name: cancellingDelivery.customer?.name ?? t.common.customer,
+                })}
+              </h2>
+              <button
+                type="button"
+                aria-label={t.common.close}
+                onClick={() => setCancellingDelivery(null)}
+                className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              {cancellingDelivery.paidAmountKes > 0 ? (
+                <AlertBanner
+                  tone="error"
+                  message={tFmt(t.customers.cancelDeliveryPaidBlocked, {
+                    amount: formatKes(cancellingDelivery.paidAmountKes),
+                  })}
+                />
+              ) : (
+                <AlertBanner
+                  tone="warning"
+                  message={tFmt(t.customers.cancelDeliveryModalBody, {
+                    qty: formatLitres(cancellingDelivery.quantityLitres),
+                    total: formatKes(cancellingDelivery.totalAmountKes),
+                    date: formatNairobiDate(cancellingDelivery.deliveryDate, locale),
+                  })}
+                />
+              )}
+
+              {cancelDeliveryError && (
+                <AlertBanner tone="error" message={cancelDeliveryError} />
+              )}
+
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="flex-1"
+                  onClick={() => setCancellingDelivery(null)}
+                >
+                  {t.customers.keepDeliveryBtn}
+                </Button>
+                <Button
+                  type="button"
+                  variant="danger"
+                  className="flex-1"
+                  disabled={cancellingDelivery.paidAmountKes > 0}
+                  loading={
+                    updateDeliveryMutation.isPending &&
+                    updateDeliveryMutation.variables?.mode === 'cancel'
+                  }
+                  onClick={() => {
+                    setCancelDeliveryError(null);
+                    updateDeliveryMutation.mutate({
+                      delivery: cancellingDelivery,
+                      mode: 'cancel',
+                      body: { deliveryStatus: 'CANCELLED' },
+                    });
+                  }}
+                >
+                  {t.customers.cancelDeliveryConfirmBtn}
+                </Button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
