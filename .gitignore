@@ -25,3 +25,4 @@ Thumbs.db
 
 # Prisma generated artifacts if any
 backend/src/generated/
+.features
