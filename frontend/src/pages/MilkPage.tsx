@@ -684,7 +684,12 @@ export function MilkPage() {
                     <Badge tone={rec.session === 'MORNING' ? 'amber' : 'blue'}>
                       {t.statuses.session[rec.session]}
                     </Badge>
-                    <span className="text-sm font-semibold text-slate-800">{rec.animalName}</span>
+                    <Link
+                      to={`/cows/${rec.animalId}`}
+                      className="text-sm font-semibold text-slate-800 hover:text-[#1b6b3a] hover:underline"
+                    >
+                      {rec.animalName}
+                    </Link>
                     {rec._pendingSync && <Badge tone="amber">{t.common.pendingSync}</Badge>}
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500">

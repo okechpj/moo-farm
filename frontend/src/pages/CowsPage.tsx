@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Archive, Droplets, Edit3, Plus, X } from 'lucide-react';
+import { Archive, ChevronRight, Droplets, Edit3, Plus, X } from 'lucide-react';
 import { AlertBanner, Badge, Button, Card, InitialsAvatar, Input } from '../components/ui';
 import { tFmt, useT } from '../i18n/translations';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
@@ -335,11 +335,14 @@ export function CowsPage() {
           {filteredAnimals.map((animal) => (
             <Card key={animal.id} className="space-y-4">
               <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3.5 min-w-0">
+                <Link
+                  to={`/cows/${animal.id}`}
+                  className="group flex items-center gap-3.5 min-w-0"
+                >
                   <InitialsAvatar name={animal.name} size="lg" tone="green" />
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-xl font-extrabold text-slate-900 truncate">
+                      <h2 className="text-xl font-extrabold text-slate-900 truncate group-hover:text-[#1b6b3a] transition-colors">
                         {animal.name}
                       </h2>
                       <Badge tone={getStatusTone(animal.status)}>
@@ -353,7 +356,7 @@ export function CowsPage() {
                       {animal.breed}
                     </p>
                   </div>
-                </div>
+                </Link>
               </div>
 
               {/* Quick Metrics Grid */}
@@ -414,6 +417,14 @@ export function CowsPage() {
                     {t.cows.recordMilk}
                   </Link>
                 )}
+
+                <Link
+                  to={`/cows/${animal.id}`}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#e6f2ea] px-4 py-2.5 text-sm font-bold text-[#14532d] hover:bg-[#d4eadb]"
+                >
+                  {t.cows.viewDetails}
+                  <ChevronRight className="h-4 w-4" />
+                </Link>
 
                 {canUpdate && (
                   <Button

@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Ban,
   Banknote,
   Check,
+  ChevronRight,
   Edit3,
   FileText,
   Plus,
@@ -815,21 +816,26 @@ export function CustomersPage() {
               {checklistQuery.data?.checklist.map((item) => (
                 <Card key={item.customerId} className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
+                    <Link
+                      to={`/customers/${item.customerId}`}
+                      className="group flex items-center gap-3 min-w-0"
+                    >
                       <InitialsAvatar
                         name={item.name}
                         size="md"
                         tone={item.isFulfilled ? 'green' : 'amber'}
                       />
                       <div className="min-w-0">
-                        <p className="font-bold text-slate-900 truncate">{item.name}</p>
+                        <p className="font-bold text-slate-900 truncate group-hover:text-[#1b6b3a] transition-colors">
+                          {item.name}
+                        </p>
                         <p className="text-xs text-slate-500">
                           {item.phone}
                           {item.location ? ` • ${item.location}` : ''} •{' '}
                           {formatKes(item.agreedPricePerLitre)}/L
                         </p>
                       </div>
-                    </div>
+                    </Link>
 
                     <Badge tone={item.isFulfilled ? 'green' : 'amber'}>
                       {item.isFulfilled
@@ -967,11 +973,16 @@ export function CustomersPage() {
             customers.map((c) => (
               <Card key={c.id} className="space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
+                  <Link
+                    to={`/customers/${c.id}`}
+                    className="group flex items-center gap-3 min-w-0"
+                  >
                     <InitialsAvatar name={c.name} />
                     <div>
                       <div className="flex items-center gap-2">
-                        <p className="font-bold text-slate-900">{c.name}</p>
+                        <p className="font-bold text-slate-900 group-hover:text-[#1b6b3a] transition-colors">
+                          {c.name}
+                        </p>
                         <Badge tone={c.status === 'ACTIVE' ? 'green' : 'slate'}>
                           {t.statuses.customer[c.status]}
                         </Badge>
@@ -982,7 +993,7 @@ export function CustomersPage() {
                         {c.location ? ` • ${c.location}` : ''}
                       </p>
                     </div>
-                  </div>
+                  </Link>
 
                   {c.balance && (
                     <div className="text-right">
@@ -1034,6 +1045,14 @@ export function CustomersPage() {
                 </div>
 
                 <div className="flex flex-wrap gap-2">
+                  <Link
+                    to={`/customers/${c.id}`}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#e6f2ea] px-4 py-2.5 text-sm font-bold text-[#14532d] hover:bg-[#d4eadb]"
+                  >
+                    {t.customers.viewDetails}
+                    <ChevronRight className="h-4 w-4" />
+                  </Link>
+
                   {canCreatePayments && (
                     <Button
                       type="button"

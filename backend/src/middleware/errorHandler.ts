@@ -37,13 +37,33 @@ export function errorHandler(
 
   if (err instanceof Prisma.PrismaClientInitializationError) {
     if (env.NODE_ENV !== 'test') {
-      console.error('Database initialization error:', err.message);
+      console.error('Database initialization error:', err.errorCode ?? '', err.message);
     }
+
+    const msg = err.message ?? '';
+    let userMessage =
+      'Could not connect to the database. Please check DATABASE_URL in backend/.env.';
+
+    if (err.errorCode === 'P1000' || /authentication failed/i.test(msg)) {
+      userMessage =
+        'Database authentication failed. Please check the database password in DATABASE_URL in backend/.env (and URL-encode special characters like @, #, ?, %).';
+    } else if (
+      err.errorCode === 'P1001' ||
+      err.errorCode === 'P1002' ||
+      /can't reach database server|timed out/i.test(msg)
+    ) {
+      userMessage =
+        'Could not reach the database server. Check your internet connection, ensure your Supabase project is active, and check DATABASE_URL in backend/.env.';
+    } else if (err.errorCode === 'P1003' || /does not exist/i.test(msg)) {
+      userMessage =
+        'The configured database does not exist. Please check the database name in DATABASE_URL in backend/.env.';
+    }
+
     return res.status(503).json({
       success: false,
       error: {
         code: 'DATABASE_UNAVAILABLE',
-        message: 'Could not connect to the database. Please check DATABASE_URL in backend/.env.',
+        message: userMessage,
       },
     });
   }

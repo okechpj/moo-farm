@@ -6,8 +6,10 @@ import { useT } from './i18n/translations';
 import { tryRefreshSession } from './lib/apiClient';
 import { flushPendingLocaleSync } from './lib/localeSync';
 import { syncFarmNow } from './lib/syncEngine';
+import { CowDetailPage } from './pages/CowDetailPage';
 import { CowsPage } from './pages/CowsPage';
 import { CreateFarmPage } from './pages/CreateFarmPage';
+import { CustomerDetailPage } from './pages/CustomerDetailPage';
 import { CustomersPage } from './pages/CustomersPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { JoinFarmPage } from './pages/JoinFarmPage';
@@ -165,8 +167,10 @@ export function App() {
           >
             <Route path="/" element={<DashboardPage />} />
             <Route path="/cows" element={<CowsPage />} />
+            <Route path="/cows/:animalId" element={<CowDetailPage />} />
             <Route path="/milk" element={<MilkPage />} />
             <Route path="/customers" element={<CustomersPage />} />
+            <Route path="/customers/:customerId" element={<CustomerDetailPage />} />
             <Route
               path="/health"
               element={

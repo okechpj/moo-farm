@@ -193,7 +193,7 @@ export function DashboardPage() {
               </div>
             </div>
             <Link
-              to="/cows"
+              to={`/cows/${data.herd.primaryCow.id}`}
               className="rounded-xl bg-[#e6f2ea] px-4 py-2 text-xs font-bold text-[#14532d]"
             >
               {t.dashboard.viewProfile}

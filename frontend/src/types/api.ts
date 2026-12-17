@@ -153,6 +153,24 @@ export interface AnimalItem {
   _pendingSync?: boolean;
 }
 
+export interface AnimalRecentMilkItem {
+  id: string;
+  recordDate: string;
+  session: MilkingSession;
+  quantityLitres: number;
+  homeUseLitres: number;
+  soldLitres: number;
+  spoiledLitres: number;
+  notes: string | null;
+  recordedByName: string;
+}
+
+export interface AnimalDetailItem extends AnimalItem {
+  createdAt?: string;
+  updatedAt?: string;
+  recentMilk: AnimalRecentMilkItem[];
+}
+
 export interface MilkRecordItem {
   id: string;
   farmId: string;
@@ -244,6 +262,24 @@ export interface CustomerItem {
   balance: CustomerBalanceSummary | null;
   version: number;
   _pendingSync?: boolean;
+}
+
+export interface CustomerRecentDeliveryItem {
+  id: string;
+  deliveryDate: string;
+  quantityLitres: number;
+  unitPriceKes: number;
+  totalAmountKes: number;
+  paidAmountKes: number;
+  deliveryStatus: DeliveryStatus;
+  paymentStatus: PaymentStatus;
+  notes: string | null;
+}
+
+export interface CustomerDetailItem extends CustomerItem {
+  createdAt?: string;
+  updatedAt?: string;
+  recentDeliveries: CustomerRecentDeliveryItem[];
 }
 
 export interface MilkDeliveryItem {

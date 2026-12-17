@@ -8,6 +8,16 @@ const server = app.listen(env.PORT, () => {
   console.log(
     `Moo Farm API listening on http://localhost:${env.PORT} (${env.NODE_ENV}, TZ=${env.APP_TIMEZONE})`,
   );
+
+  void prisma
+    .$queryRawUnsafe('SELECT 1')
+    .then(() => {
+      console.log('Database connection verified.');
+    })
+    .catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error('Database startup check failed:', message);
+    });
 });
 
 server.on('error', (err: NodeJS.ErrnoException) => {
