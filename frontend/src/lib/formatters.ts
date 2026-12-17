@@ -103,6 +103,12 @@ export function formatActionLabel(action: string, locale: LocaleCode = 'en'): st
     'expense.voided': 'Farm expense voided',
     'income.recorded': 'Other farm income recorded',
     'income.voided': 'Other farm income voided',
+    'feed.item_created': 'Feed item added to inventory',
+    'feed.item_updated': 'Feed item updated',
+    'feed.restocked': 'Feed stock restocked',
+    'feed.stock_adjusted': 'Feed stock adjusted',
+    'feed.feeding_recorded': 'Daily cow feeding recorded',
+    'report.exported': 'Farm report exported',
   };
   const mapSw: Record<string, string> = {
     'auth.registered': 'Akaunti ya mmiliki imesajiliwa',
@@ -136,6 +142,12 @@ export function formatActionLabel(action: string, locale: LocaleCode = 'en'): st
     'expense.voided': 'Gharama ya shamba imebatilishwa',
     'income.recorded': 'Mapato mengine ya shamba yamerekodiwa',
     'income.voided': 'Mapato mengine yamebatilishwa',
+    'feed.item_created': 'Aina ya chakula imeongezwa kwenye hifadhi',
+    'feed.item_updated': 'Maelezo ya chakula yamesasishwa',
+    'feed.restocked': 'Hifadhi ya chakula imeongezwa',
+    'feed.stock_adjusted': 'Hifadhi ya chakula imerekebishwa',
+    'feed.feeding_recorded': 'Ulishaji wa kila siku umerekodiwa',
+    'report.exported': 'Ripoti ya shamba imepakuliwa',
   };
   const map = locale === 'sw' ? mapSw : mapEn;
   return map[action] ?? action.replace(/[._]/g, ' ');

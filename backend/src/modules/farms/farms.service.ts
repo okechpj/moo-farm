@@ -7,6 +7,7 @@ import { Errors } from '../../utils/errors';
 import { round2, toNumber } from '../../utils/numbers';
 import { computeCustomerBalances } from '../customers/customers.service';
 import { getMilkSummary, getSupplyBalance } from '../milk/milk.service';
+import { getLowStockFeedAlerts } from '../feed/feed.service';
 import { getActiveMilkWithdrawals } from '../health/health.service';
 
 export async function createFarm(
@@ -218,6 +219,7 @@ export async function getFarmDashboard(
   const canViewAudit = permissions.has('audit.view');
   const canViewPayments = permissions.has('payments.view');
   const canViewHealth = permissions.has('health.view');
+  const canViewFeed = permissions.has('feed.view');
 
   const [
     farm,
@@ -229,6 +231,7 @@ export async function getFarmDashboard(
     pendingInvitationsCount,
     recentAuditLogs,
     activeWithdrawals,
+    lowStockFeedAlerts,
   ] = await Promise.all([
     getFarmById(farmId),
     prisma.animal.findMany({
@@ -268,6 +271,7 @@ export async function getFarmDashboard(
         })
       : Promise.resolve(null),
     canViewHealth ? getActiveMilkWithdrawals(farmId, todayStr) : Promise.resolve([]),
+    canViewFeed ? getLowStockFeedAlerts(farmId) : Promise.resolve([]),
   ]);
 
   let primaryCowTodayLitres = 0;
@@ -340,6 +344,7 @@ export async function getFarmDashboard(
     milkToday: milkSummary.today,
     productionAlerts: milkSummary.productionAlerts,
     activeWithdrawals,
+    lowStockFeedAlerts,
     deliveriesToday: {
       completedCount: completedDeliveriesCount,
       pendingCount: pendingDeliveriesCount,

@@ -136,6 +136,29 @@ enum OtherIncomeCategory {
   OTHER
 }
 
+enum FeedCategory {
+  CONCENTRATE
+  HAY
+  SILAGE
+  FODDER
+  MINERAL
+  SUPPLEMENT
+  OTHER
+}
+
+enum FeedUnit {
+  KG
+  BALES
+  BAGS
+  LITRES
+}
+
+enum FeedStockMovementType {
+  RESTOCK
+  FEEDING
+  ADJUSTMENT
+}
+
 model User {
   id              String      @id @default(uuid()) @db.Uuid
   phone           String      @unique @db.VarChar(20)
@@ -173,6 +196,8 @@ model User {
   voidedExpenses        FarmExpense[]    @relation("ExpenseVoider")
   recordedOtherIncome   OtherIncome[]    @relation("OtherIncomeRecorder")
   voidedOtherIncome     OtherIncome[]    @relation("OtherIncomeVoider")
+  recordedFeedLogs      FeedingLog[]     @relation("FeedingLogRecorder")
+  recordedStockMoves    FeedStockMovement[] @relation("StockMovementRecorder")
 
   @@index([phone])
   @@index([email])
@@ -227,6 +252,9 @@ model Farm {
   healthTreatments   HealthTreatment[]
   expenses           FarmExpense[]
   otherIncomes       OtherIncome[]
+  feedItems          FeedItem[]
+  feedStockMovements FeedStockMovement[]
+  feedingLogs        FeedingLog[]
 
   @@index([createdById])
   @@index([archivedAt])
@@ -362,6 +390,7 @@ model Animal {
   healthCheckIns   HealthCheckIn[]
   vaccinations     Vaccination[]
   healthTreatments HealthTreatment[]
+  feedingLogs      FeedingLog[]
 
   @@unique([farmId, tagNumber])
   @@index([farmId, status, archivedAt])
@@ -694,4 +723,76 @@ model OtherIncome {
   @@index([farmId, incomeDate(sort: Desc)])
   @@index([farmId, category, isVoided])
   @@map("other_incomes")
+}
+
+model FeedItem {
+  id                String       @id @default(uuid()) @db.Uuid
+  farmId            String       @map("farm_id") @db.Uuid
+  name              String       @db.VarChar(120)
+  category          FeedCategory @default(OTHER)
+  unit              FeedUnit     @default(KG)
+  currentStock      Decimal      @default(0.00) @map("current_stock") @db.Decimal(10, 2)
+  lowStockThreshold Decimal      @default(10.00) @map("low_stock_threshold") @db.Decimal(10, 2)
+  unitCostKes       Decimal?     @map("unit_cost_kes") @db.Decimal(10, 2)
+  supplierName      String?      @map("supplier_name") @db.VarChar(120)
+  notes             String?      @db.VarChar(500)
+  archivedAt        DateTime?    @map("archived_at") @db.Timestamptz
+  version           Int          @default(1)
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+
+  farm           Farm                @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  stockMovements FeedStockMovement[]
+  feedingLogs    FeedingLog[]
+
+  @@unique([farmId, name])
+  @@index([farmId, archivedAt])
+  @@map("feed_items")
+}
+
+model FeedStockMovement {
+  id            String                @id @default(uuid()) @db.Uuid
+  farmId        String                @map("farm_id") @db.Uuid
+  feedItemId    String                @map("feed_item_id") @db.Uuid
+  movementType  FeedStockMovementType @map("movement_type")
+  quantityDelta Decimal               @map("quantity_delta") @db.Decimal(10, 2)
+  balanceAfter  Decimal               @map("balance_after") @db.Decimal(10, 2)
+  totalCostKes  Decimal?              @map("total_cost_kes") @db.Decimal(12, 2)
+  supplierName  String?               @map("supplier_name") @db.VarChar(120)
+  movementDate  DateTime              @map("movement_date") @db.Date
+  notes         String?               @map("notes") @db.VarChar(500)
+  recordedById  String                @map("recorded_by_id") @db.Uuid
+  createdAt     DateTime              @default(now()) @map("created_at") @db.Timestamptz
+
+  farm       Farm     @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  feedItem   FeedItem @relation(fields: [feedItemId], references: [id], onDelete: Cascade)
+  recordedBy User     @relation("StockMovementRecorder", fields: [recordedById], references: [id])
+
+  @@index([farmId, movementDate(sort: Desc)])
+  @@index([farmId, feedItemId, createdAt(sort: Desc)])
+  @@map("feed_stock_movements")
+}
+
+model FeedingLog {
+  id           String         @id @default(uuid()) @db.Uuid
+  farmId       String         @map("farm_id") @db.Uuid
+  feedItemId   String         @map("feed_item_id") @db.Uuid
+  animalId     String?        @map("animal_id") @db.Uuid
+  feedingDate  DateTime       @map("feeding_date") @db.Date
+  session      MilkingSession @default(MORNING)
+  quantityUsed Decimal        @map("quantity_used") @db.Decimal(10, 2)
+  notes        String?        @db.VarChar(500)
+  recordedById String         @map("recorded_by_id") @db.Uuid
+  version      Int            @default(1)
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz
+
+  farm       Farm     @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  feedItem   FeedItem @relation(fields: [feedItemId], references: [id], onDelete: Cascade)
+  animal     Animal?  @relation(fields: [animalId], references: [id], onDelete: SetNull)
+  recordedBy User     @relation("FeedingLogRecorder", fields: [recordedById], references: [id])
+
+  @@index([farmId, feedingDate(sort: Desc)])
+  @@index([farmId, feedItemId, feedingDate(sort: Desc)])
+  @@index([farmId, animalId, feedingDate(sort: Desc)])
+  @@map("feeding_logs")
 }

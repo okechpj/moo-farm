@@ -13,13 +13,14 @@ import { CustomerDetailPage } from './pages/CustomerDetailPage';
 import { CustomersPage } from './pages/CustomersPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { ExpensesPage } from './pages/ExpensesPage';
+import { FeedPage } from './pages/FeedPage';
 import { HealthPage } from './pages/HealthPage';
 import { JoinFarmPage } from './pages/JoinFarmPage';
 import { LoginPage } from './pages/LoginPage';
 import { MilkPage } from './pages/MilkPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { UpcomingModulePage } from './pages/UpcomingModulePage';
 import { useAuthStore } from './stores/authStore';
 import { useSyncStore } from './stores/syncStore';
 
@@ -83,7 +84,6 @@ function RequireFarm({ children }: { children: React.ReactNode }) {
 }
 
 export function App() {
-  const t = useT();
   const setOnline = useAuthStore((s) => s.setOnline);
   const setBootstrapping = useAuthStore((s) => s.setBootstrapping);
   const activeFarmId = useAuthStore((s) => s.activeFarmId);
@@ -175,28 +175,8 @@ export function App() {
             <Route path="/customers/:customerId" element={<CustomerDetailPage />} />
             <Route path="/health" element={<HealthPage />} />
             <Route path="/expenses" element={<ExpensesPage />} />
-            <Route
-              path="/feed"
-              element={
-                <UpcomingModulePage
-                  title={t.upcoming.feedTitle}
-                  phase={t.upcoming.feedPhase}
-                  description={t.upcoming.feedDesc}
-                  requiredPermission="feed.view"
-                />
-              }
-            />
-            <Route
-              path="/reports"
-              element={
-                <UpcomingModulePage
-                  title={t.upcoming.reportsTitle}
-                  phase={t.upcoming.reportsPhase}
-                  description={t.upcoming.reportsDesc}
-                  requiredPermission="reports.view"
-                />
-              }
-            />
+            <Route path="/feed" element={<FeedPage />} />
+            <Route path="/reports" element={<ReportsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Route>
 

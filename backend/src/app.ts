@@ -11,10 +11,12 @@ import { authRouter } from './modules/auth/auth.routes';
 import { customersRouter } from './modules/customers/customers.routes';
 import { deliveriesRouter } from './modules/deliveries/deliveries.routes';
 import { farmsRouter } from './modules/farms/farms.routes';
+import { feedRouter } from './modules/feed/feed.routes';
 import { financesRouter } from './modules/finances/finances.routes';
 import { healthRouter } from './modules/health/health.routes';
 import { milkRouter } from './modules/milk/milk.routes';
 import { paymentsRouter } from './modules/payments/payments.routes';
+import { reportsRouter } from './modules/reports/reports.routes';
 import { syncRouter } from './modules/sync/sync.routes';
 import { farmMembersRouter } from './modules/users/users.routes';
 import { Errors } from './utils/errors';
@@ -60,9 +62,11 @@ export function createApp() {
   app.use('/api/v1/farms/:farmId/milk', milkRouter);
   app.use('/api/v1/farms/:farmId/health', healthRouter);
   app.use('/api/v1/farms/:farmId/finances', financesRouter);
+  app.use('/api/v1/farms/:farmId/feed', feedRouter);
   app.use('/api/v1/farms/:farmId/customers', customersRouter);
   app.use('/api/v1/farms/:farmId/deliveries', deliveriesRouter);
   app.use('/api/v1/farms/:farmId/payments', paymentsRouter);
+  app.use('/api/v1/farms/:farmId/reports', reportsRouter);
   app.use('/api/v1/farms/:farmId/sync', syncRouter);
 
   app.use((_req, _res, next) => {

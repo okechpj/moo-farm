@@ -67,8 +67,8 @@ export function AppShell() {
     { key: 'customers', to: '/customers', label: t.nav.customers, icon: Users, permission: 'customers.view', mobilePrimary: true, phaseReady: true },
     { key: 'health', to: '/health', label: t.nav.health, icon: HeartPulse, permission: 'health.view', mobilePrimary: true, phaseReady: true },
     { key: 'expenses', to: '/expenses', label: t.nav.expenses, icon: Wallet, permission: 'expenses.view', phaseReady: true },
-    { key: 'feed', to: '/feed', label: t.nav.feed, icon: Wheat, permission: 'feed.view', phaseReady: false },
-    { key: 'reports', to: '/reports', label: t.nav.reports, icon: BarChart3, permission: 'reports.view', phaseReady: false },
+    { key: 'feed', to: '/feed', label: t.nav.feed, icon: Wheat, permission: 'feed.view', phaseReady: true },
+    { key: 'reports', to: '/reports', label: t.nav.reports, icon: BarChart3, permission: 'reports.view', phaseReady: true },
     { key: 'settings', to: '/settings', label: t.nav.settings, icon: Settings, permission: 'farm.view', phaseReady: true },
   ];
 

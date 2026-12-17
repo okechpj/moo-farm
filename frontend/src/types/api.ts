@@ -30,6 +30,17 @@ export type OtherIncomeCategory =
   | 'BREEDING_SERVICE'
   | 'SUBSIDY_GRANT'
   | 'OTHER';
+export type FeedCategory =
+  | 'CONCENTRATE'
+  | 'HAY'
+  | 'SILAGE'
+  | 'FODDER'
+  | 'MINERAL'
+  | 'SUPPLEMENT'
+  | 'OTHER';
+export type FeedUnit = 'KG' | 'BALES' | 'BAGS' | 'LITRES';
+export type FeedStockMovementType = 'RESTOCK' | 'FEEDING' | 'ADJUSTMENT';
+export type FeedStockLevel = 'OUT_OF_STOCK' | 'LOW_STOCK' | 'IN_STOCK';
 
 export interface UserProfile {
   id: string;
@@ -135,6 +146,7 @@ export interface FarmDashboardData {
   };
   productionAlerts: ProductionDropAlert[];
   activeWithdrawals?: ActiveMilkWithdrawalAlert[];
+  lowStockFeedAlerts?: LowStockFeedAlert[];
   deliveriesToday: {
     completedCount: number;
     pendingCount: number;
@@ -247,6 +259,7 @@ export interface MilkSummaryData {
   }[];
   productionAlerts: ProductionDropAlert[];
   activeWithdrawals?: ActiveMilkWithdrawalAlert[];
+  lowStockFeedAlerts?: LowStockFeedAlert[];
 }
 
 export interface SupplyBalanceData {
@@ -672,3 +685,182 @@ export interface FinanceSummaryData {
     netKes: number;
   }[];
 }
+
+export interface LowStockFeedAlert {
+  feedItemId: string;
+  name: string;
+  category: FeedCategory;
+  unit: FeedUnit;
+  currentStock: number;
+  lowStockThreshold: number;
+  stockLevel: FeedStockLevel;
+  estimatedDaysRemaining: number | null;
+}
+
+export interface FeedItem {
+  id: string;
+  farmId: string;
+  name: string;
+  category: FeedCategory;
+  unit: FeedUnit;
+  currentStock: number;
+  lowStockThreshold: number;
+  stockLevel: FeedStockLevel;
+  isLowStock: boolean;
+  avgDailyUsage: number;
+  estimatedDaysRemaining: number | null;
+  unitCostKes: number | null;
+  supplierName: string | null;
+  notes: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FeedingLogItem {
+  id: string;
+  farmId: string;
+  feedItemId: string;
+  feedName: string;
+  feedUnit: FeedUnit;
+  feedCategory: FeedCategory;
+  animalId: string | null;
+  animalName: string | null;
+  animalTag: string | null;
+  feedingDate: string;
+  session: MilkingSession;
+  quantityUsed: number;
+  notes: string | null;
+  recordedBy: { id: string; fullName: string };
+  version: number;
+  createdAt: string;
+}
+
+export interface FeedStockMovementItem {
+  id: string;
+  farmId: string;
+  feedItemId: string;
+  feedName: string;
+  feedUnit: FeedUnit;
+  movementType: FeedStockMovementType;
+  quantityDelta: number;
+  balanceAfter: number;
+  totalCostKes: number | null;
+  supplierName: string | null;
+  movementDate: string;
+  notes: string | null;
+  recordedBy: { id: string; fullName: string };
+  createdAt: string;
+}
+
+export interface FeedSummaryData {
+  nairobiDate: string;
+  totalFeedTypes: number;
+  lowStockCount: number;
+  outOfStockCount: number;
+  todayFeedingsCount: number;
+  lowStockAlerts: LowStockFeedAlert[];
+}
+
+export type ReportType = 'milk' | 'customers' | 'finances' | 'health-feed';
+export type ReportExportFormat = 'pdf' | 'xlsx';
+
+export interface MilkReportData {
+  type: 'milk';
+  period: { from: string; to: string; days: number };
+  summary: {
+    totalLitres: number;
+    morningLitres: number;
+    eveningLitres: number;
+    homeUseLitres: number;
+    soldLitres: number;
+    spoiledLitres: number;
+    withheldLitres: number;
+    availableForSaleLitres: number;
+    recordedDays: number;
+    averageDailyLitres: number;
+  };
+  byCow: {
+    animalId: string;
+    animalName: string;
+    tagNumber: string;
+    breed: string;
+    sessions: number;
+    totalLitres: number;
+    morningLitres: number;
+    eveningLitres: number;
+    withheldLitres: number;
+  }[];
+  daily: {
+    date: string;
+    morningLitres: number;
+    eveningLitres: number;
+    totalLitres: number;
+    homeUseLitres: number;
+    spoiledLitres: number;
+    withheldLitres: number;
+    availableForSaleLitres: number;
+  }[];
+}
+
+export interface CustomersReportData {
+  type: 'customers';
+  period: { from: string; to: string; days: number };
+  summary: {
+    totalCustomers: number;
+    activeCustomers: number;
+    periodLitresDelivered: number;
+    periodBilledKes: number;
+    periodCollectedKes: number;
+    totalOutstandingKes: number;
+    totalCreditKes: number;
+  };
+  customers: {
+    customerId: string;
+    name: string;
+    phone: string;
+    status: CustomerStatus;
+    agreedPricePerLitre: number;
+    deliveriesCount: number;
+    periodLitres: number;
+    periodBilledKes: number;
+    periodPaidKes: number;
+    outstandingBalanceKes: number;
+    creditBalanceKes: number;
+  }[];
+}
+
+export interface FinancesReportData {
+  type: 'finances';
+  period: FinanceSummaryData['period'];
+  kpis: FinanceSummaryData['kpis'];
+  expenseBreakdown: FinanceSummaryData['expenseBreakdown'];
+  expenses: FarmExpenseItem[];
+  otherIncomes: OtherIncomeItem[];
+}
+
+export interface HealthFeedReportData {
+  type: 'health-feed';
+  period: { from: string; to: string; days: number };
+  summary: {
+    checkInsCount: number;
+    attentionFlagsCount: number;
+    treatmentsInPeriodCount: number;
+    activeWithdrawalsCount: number;
+    overdueVaccinationsCount: number;
+    totalFeedTypes: number;
+    lowStockFeedsCount: number;
+    feedingLogsCount: number;
+  };
+  activeWithdrawals: ActiveMilkWithdrawalAlert[];
+  treatments: HealthTreatmentItem[];
+  vaccinations: VaccinationItem[];
+  feedItems: FeedItem[];
+  feedingLogs: FeedingLogItem[];
+}
+
+export type AnyReportData =
+  | MilkReportData
+  | CustomersReportData
+  | FinancesReportData
+  | HealthFeedReportData;

@@ -229,3 +229,51 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   return data;
 }
+
+/**
+ * Authenticated binary download helper (PDF / Excel exports) with 401 refresh retry.
+ */
+export async function apiDownloadBlob(
+  path: string,
+  fallbackFilename: string,
+  retryOn401 = true,
+): Promise<{ blob: Blob; filename: string }> {
+  const authState = useAuthStore.getState();
+  const headers: Record<string, string> = {};
+  if (authState.accessToken) {
+    headers.Authorization = `Bearer ${authState.accessToken}`;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: 'GET',
+      credentials: 'include',
+      headers,
+    });
+  } catch {
+    throw new ApiClientError(
+      0,
+      'NETWORK_ERROR',
+      'Could not reach the farm server to export this report. Check your internet connection and try again.',
+    );
+  }
+
+  if (response.status === 401 && retryOn401) {
+    const refreshed = await tryRefreshSession();
+    if (refreshed) {
+      return apiDownloadBlob(path, fallbackFilename, false);
+    }
+  }
+
+  if (!response.ok) {
+    const json = await response.json().catch(() => null);
+    throw buildApiError(response.status, json);
+  }
+
+  const disposition = response.headers?.get('Content-Disposition') ?? '';
+  const match = /filename="?([^";]+)"?/i.exec(disposition);
+  const filename = match?.[1] ?? fallbackFilename;
+  const blob = await response.blob();
+  return { blob, filename };
+}

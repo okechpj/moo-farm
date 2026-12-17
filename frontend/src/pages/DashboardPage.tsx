@@ -187,6 +187,24 @@ export function DashboardPage() {
         />
       )}
 
+      {(data.lowStockFeedAlerts ?? []).map((f) => (
+        <AlertBanner
+          key={f.feedItemId}
+          tone={f.stockLevel === 'OUT_OF_STOCK' ? 'error' : 'warning'}
+          title={tFmt(t.dashboard.lowFeedAlertTitle, { name: f.name })}
+          message={tFmt(t.dashboard.lowFeedAlertMessage, {
+            name: f.name,
+            stock: f.currentStock,
+            unit: t.statuses.feedUnit[f.unit],
+            threshold: f.lowStockThreshold,
+            days:
+              f.estimatedDaysRemaining !== null
+                ? tFmt(t.dashboard.lowFeedDaysSuffix, { days: f.estimatedDaysRemaining })
+                : '',
+          })}
+        />
+      ))}
+
       {/* Single-Cow Hero OR Herd Overview */}
       {data.herd.primaryCow ? (
         <Card>
