@@ -143,6 +143,22 @@ export function DashboardPage() {
       </Card>
 
       {/* Important Operational Alerts */}
+      {(data.activeWithdrawals ?? []).map((w) => (
+        <AlertBanner
+          key={w.treatmentId}
+          tone="error"
+          title={tFmt(t.dashboard.withdrawalAlertTitle, { name: w.animalName })}
+          message={tFmt(t.dashboard.withdrawalAlertMessage, {
+            name: w.animalName,
+            tag: w.animalTag,
+            safeDate: w.safeToSellDate,
+            days: w.daysRemaining,
+            condition: w.conditionName,
+            med: w.medicationName ? ` (${w.medicationName})` : '',
+          })}
+        />
+      ))}
+
       {data.productionAlerts.map((alert) => (
         <AlertBanner
           key={alert.animalId}

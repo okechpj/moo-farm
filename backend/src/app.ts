@@ -11,6 +11,7 @@ import { authRouter } from './modules/auth/auth.routes';
 import { customersRouter } from './modules/customers/customers.routes';
 import { deliveriesRouter } from './modules/deliveries/deliveries.routes';
 import { farmsRouter } from './modules/farms/farms.routes';
+import { healthRouter } from './modules/health/health.routes';
 import { milkRouter } from './modules/milk/milk.routes';
 import { paymentsRouter } from './modules/payments/payments.routes';
 import { syncRouter } from './modules/sync/sync.routes';
@@ -56,6 +57,7 @@ export function createApp() {
   app.use('/api/v1/farms/:farmId', farmMembersRouter);
   app.use('/api/v1/farms/:farmId/animals', animalsRouter);
   app.use('/api/v1/farms/:farmId/milk', milkRouter);
+  app.use('/api/v1/farms/:farmId/health', healthRouter);
   app.use('/api/v1/farms/:farmId/customers', customersRouter);
   app.use('/api/v1/farms/:farmId/deliveries', deliveriesRouter);
   app.use('/api/v1/farms/:farmId/payments', paymentsRouter);

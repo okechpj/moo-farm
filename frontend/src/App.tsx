@@ -12,6 +12,7 @@ import { CreateFarmPage } from './pages/CreateFarmPage';
 import { CustomerDetailPage } from './pages/CustomerDetailPage';
 import { CustomersPage } from './pages/CustomersPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { HealthPage } from './pages/HealthPage';
 import { JoinFarmPage } from './pages/JoinFarmPage';
 import { LoginPage } from './pages/LoginPage';
 import { MilkPage } from './pages/MilkPage';
@@ -171,17 +172,7 @@ export function App() {
             <Route path="/milk" element={<MilkPage />} />
             <Route path="/customers" element={<CustomersPage />} />
             <Route path="/customers/:customerId" element={<CustomerDetailPage />} />
-            <Route
-              path="/health"
-              element={
-                <UpcomingModulePage
-                  title={t.upcoming.healthTitle}
-                  phase={t.upcoming.healthPhase}
-                  description={t.upcoming.healthDesc}
-                  requiredPermission="health.view"
-                />
-              }
-            />
+            <Route path="/health" element={<HealthPage />} />
             <Route
               path="/expenses"
               element={

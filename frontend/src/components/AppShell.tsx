@@ -65,7 +65,7 @@ export function AppShell() {
     { key: 'cows', to: '/cows', label: t.nav.cows, icon: Milk, permission: 'animals.view', phaseReady: true },
     { key: 'milk', to: '/milk', label: t.nav.milk, icon: Droplets, permission: 'milk.view', mobilePrimary: true, phaseReady: true },
     { key: 'customers', to: '/customers', label: t.nav.customers, icon: Users, permission: 'customers.view', mobilePrimary: true, phaseReady: true },
-    { key: 'health', to: '/health', label: t.nav.health, icon: HeartPulse, permission: 'health.view', mobilePrimary: true, phaseReady: false },
+    { key: 'health', to: '/health', label: t.nav.health, icon: HeartPulse, permission: 'health.view', mobilePrimary: true, phaseReady: true },
     { key: 'expenses', to: '/expenses', label: t.nav.expenses, icon: Wallet, permission: 'expenses.view', phaseReady: false },
     { key: 'feed', to: '/feed', label: t.nav.feed, icon: Wheat, permission: 'feed.view', phaseReady: false },
     { key: 'reports', to: '/reports', label: t.nav.reports, icon: BarChart3, permission: 'reports.view', phaseReady: false },

@@ -10,6 +10,11 @@ export type CustomerStatus = 'ACTIVE' | 'PAUSED' | 'INACTIVE';
 export type DeliveryStatus = 'DELIVERED' | 'PENDING' | 'CANCELLED';
 export type PaymentStatus = 'UNPAID' | 'PARTIALLY_PAID' | 'PAID';
 export type PaymentMethod = 'CASH' | 'MPESA' | 'BANK' | 'OTHER';
+export type CowMood = 'HAPPY' | 'CALM' | 'RESTLESS' | 'LETHARGIC' | 'DISTRESSED';
+export type AppetiteLevel = 'NORMAL' | 'REDUCED' | 'NONE';
+export type WaterIntakeLevel = 'NORMAL' | 'LOW' | 'HIGH';
+export type HealthTreatmentStatus = 'ONGOING' | 'RECOVERED' | 'FOLLOW_UP';
+export type VaccinationDueStatus = 'OVERDUE' | 'DUE_SOON' | 'UPCOMING' | 'NONE';
 
 export interface UserProfile {
   id: string;
@@ -114,6 +119,7 @@ export interface FarmDashboardData {
     availableForSaleLitres: number;
   };
   productionAlerts: ProductionDropAlert[];
+  activeWithdrawals?: ActiveMilkWithdrawalAlert[];
   deliveriesToday: {
     completedCount: number;
     pendingCount: number;
@@ -225,6 +231,7 @@ export interface MilkSummaryData {
     totalLitres: number;
   }[];
   productionAlerts: ProductionDropAlert[];
+  activeWithdrawals?: ActiveMilkWithdrawalAlert[];
 }
 
 export interface SupplyBalanceData {
@@ -488,4 +495,93 @@ export interface SyncPullResponse {
     deliveries: MilkDeliveryItem[];
     payments: PaymentItem[];
   };
+}
+
+export interface ActiveMilkWithdrawalAlert {
+  treatmentId: string;
+  animalId: string;
+  animalName: string;
+  animalTag: string;
+  conditionName: string;
+  medicationName: string | null;
+  treatmentDate: string;
+  withdrawalEndDate: string;
+  safeToSellDate: string;
+  daysRemaining: number;
+}
+
+export interface HealthCheckInItem {
+  id: string;
+  farmId: string;
+  animalId: string;
+  animalName: string;
+  animalTag: string;
+  checkInDate: string;
+  mood: CowMood;
+  appetite: AppetiteLevel;
+  waterIntake: WaterIntakeLevel;
+  temperatureC: number | null;
+  needsAttention: boolean;
+  notes: string | null;
+  recordedBy: { id: string; fullName: string };
+  version: number;
+  createdAt: string;
+}
+
+export interface VaccinationItem {
+  id: string;
+  farmId: string;
+  animalId: string;
+  animalName: string;
+  animalTag: string;
+  vaccineName: string;
+  administeredDate: string;
+  nextDueDate: string | null;
+  dueStatus: VaccinationDueStatus;
+  daysUntilDue: number | null;
+  dose: string | null;
+  administeredBy: string | null;
+  batchNumber: string | null;
+  notes: string | null;
+  recordedBy: { id: string; fullName: string };
+  version: number;
+  createdAt: string;
+}
+
+export interface HealthTreatmentItem {
+  id: string;
+  farmId: string;
+  animalId: string;
+  animalName: string;
+  animalTag: string;
+  conditionName: string;
+  symptoms: string | null;
+  medicationName: string | null;
+  dosage: string | null;
+  vetName: string | null;
+  treatmentDate: string;
+  withdrawalEndDate: string | null;
+  safeToSellDate: string | null;
+  isWithdrawalActive: boolean;
+  withdrawalDaysRemaining: number;
+  status: HealthTreatmentStatus;
+  costKes: number | null;
+  notes: string | null;
+  recordedBy: { id: string; fullName: string };
+  version: number;
+  createdAt: string;
+}
+
+export interface HealthSummaryData {
+  nairobiDate: string;
+  totalActiveCows: number;
+  checkedInTodayCount: number;
+  cowsNeedingAttentionCount: number;
+  ongoingTreatmentsCount: number;
+  activeWithdrawalsCount: number;
+  overdueVaccinationsCount: number;
+  dueSoonVaccinationsCount: number;
+  activeWithdrawals: ActiveMilkWithdrawalAlert[];
+  vaccinationAlerts: VaccinationItem[];
+  cowsNeedingAttention: HealthCheckInItem[];
 }

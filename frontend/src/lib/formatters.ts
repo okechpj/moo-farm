@@ -94,6 +94,11 @@ export function formatActionLabel(action: string, locale: LocaleCode = 'en'): st
     'delivery.updated': 'Milk delivery updated',
     'payment.recorded': 'Customer payment recorded',
     'payment.voided': 'Payment voided',
+    'health.checkin_recorded': 'Daily cow health check-in recorded',
+    'health.vaccination_recorded': 'Cow vaccination recorded',
+    'health.vaccination_updated': 'Cow vaccination updated',
+    'health.treatment_recorded': 'Illness / treatment logged',
+    'health.treatment_updated': 'Treatment record updated',
   };
   const mapSw: Record<string, string> = {
     'auth.registered': 'Akaunti ya mmiliki imesajiliwa',
@@ -118,6 +123,11 @@ export function formatActionLabel(action: string, locale: LocaleCode = 'en'): st
     'delivery.updated': 'Usambazaji wa maziwa umesasishwa',
     'payment.recorded': 'Malipo ya mteja yamerekodiwa',
     'payment.voided': 'Malipo yamebatilishwa',
+    'health.checkin_recorded': 'Ukaguzi wa kila siku wa afya ya ng’ombe umerekodiwa',
+    'health.vaccination_recorded': 'Chanjo ya ng’ombe imerekodiwa',
+    'health.vaccination_updated': 'Rekodi ya chanjo imesasishwa',
+    'health.treatment_recorded': 'Ugonjwa / matibabu yamerekodiwa',
+    'health.treatment_updated': 'Rekodi ya matibabu imesasishwa',
   };
   const map = locale === 'sw' ? mapSw : mapEn;
   return map[action] ?? action.replace(/[._]/g, ' ');

@@ -91,6 +91,32 @@ enum PaymentMethod {
   OTHER
 }
 
+enum CowMood {
+  HAPPY
+  CALM
+  RESTLESS
+  LETHARGIC
+  DISTRESSED
+}
+
+enum AppetiteLevel {
+  NORMAL
+  REDUCED
+  NONE
+}
+
+enum WaterIntakeLevel {
+  NORMAL
+  LOW
+  HIGH
+}
+
+enum HealthTreatmentStatus {
+  ONGOING
+  RECOVERED
+  FOLLOW_UP
+}
+
 model User {
   id              String      @id @default(uuid()) @db.Uuid
   phone           String      @unique @db.VarChar(20)
@@ -121,6 +147,9 @@ model User {
   recordedDeliveries    MilkDelivery[]   @relation("DeliveryRecorder")
   recordedPayments      Payment[]        @relation("PaymentRecorder")
   voidedPayments        Payment[]        @relation("PaymentVoider")
+  recordedCheckIns      HealthCheckIn[]  @relation("CheckInRecorder")
+  recordedVaccinations  Vaccination[]    @relation("VaccinationRecorder")
+  recordedTreatments    HealthTreatment[] @relation("TreatmentRecorder")
 
   @@index([phone])
   @@index([email])
@@ -170,6 +199,9 @@ model Farm {
   milkDeliveries     MilkDelivery[]
   payments           Payment[]
   paymentAllocations PaymentAllocation[]
+  healthCheckIns     HealthCheckIn[]
+  vaccinations       Vaccination[]
+  healthTreatments   HealthTreatment[]
 
   @@index([createdById])
   @@index([archivedAt])
@@ -299,9 +331,12 @@ model Animal {
   createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz
   updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz
 
-  farm            Farm             @relation(fields: [farmId], references: [id], onDelete: Cascade)
-  createdBy       User             @relation("AnimalCreator", fields: [createdById], references: [id])
-  milkProductions MilkProduction[]
+  farm             Farm              @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  createdBy        User              @relation("AnimalCreator", fields: [createdById], references: [id])
+  milkProductions  MilkProduction[]
+  healthCheckIns   HealthCheckIn[]
+  vaccinations     Vaccination[]
+  healthTreatments HealthTreatment[]
 
   @@unique([farmId, tagNumber])
   @@index([farmId, status, archivedAt])
@@ -497,4 +532,83 @@ model SyncOperation {
   @@index([farmId, status])
   @@index([farmId, entityType, entityId])
   @@map("sync_operations")
+}
+
+model HealthCheckIn {
+  id             String           @id @default(uuid()) @db.Uuid
+  farmId         String           @map("farm_id") @db.Uuid
+  animalId       String           @map("animal_id") @db.Uuid
+  checkInDate    DateTime         @map("check_in_date") @db.Date
+  mood           CowMood          @default(CALM)
+  appetite       AppetiteLevel    @default(NORMAL)
+  waterIntake    WaterIntakeLevel @default(NORMAL) @map("water_intake")
+  temperatureC   Decimal?         @map("temperature_c") @db.Decimal(4, 1)
+  needsAttention Boolean          @default(false) @map("needs_attention")
+  notes          String?          @db.VarChar(500)
+  recordedById   String           @map("recorded_by_id") @db.Uuid
+  version        Int              @default(1)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+
+  farm       Farm   @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  animal     Animal @relation(fields: [animalId], references: [id], onDelete: Cascade)
+  recordedBy User   @relation("CheckInRecorder", fields: [recordedById], references: [id])
+
+  @@index([farmId, checkInDate(sort: Desc)])
+  @@index([farmId, animalId, checkInDate(sort: Desc)])
+  @@map("health_check_ins")
+}
+
+model Vaccination {
+  id               String    @id @default(uuid()) @db.Uuid
+  farmId           String    @map("farm_id") @db.Uuid
+  animalId         String    @map("animal_id") @db.Uuid
+  vaccineName      String    @map("vaccine_name") @db.VarChar(120)
+  administeredDate DateTime  @map("administered_date") @db.Date
+  nextDueDate      DateTime? @map("next_due_date") @db.Date
+  dose             String?   @db.VarChar(80)
+  administeredBy   String?   @map("administered_by") @db.VarChar(120)
+  batchNumber      String?   @map("batch_number") @db.VarChar(80)
+  notes            String?   @db.VarChar(500)
+  recordedById     String    @map("recorded_by_id") @db.Uuid
+  version          Int       @default(1)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  farm       Farm   @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  animal     Animal @relation(fields: [animalId], references: [id], onDelete: Cascade)
+  recordedBy User   @relation("VaccinationRecorder", fields: [recordedById], references: [id])
+
+  @@index([farmId, nextDueDate])
+  @@index([farmId, animalId, administeredDate(sort: Desc)])
+  @@map("vaccinations")
+}
+
+model HealthTreatment {
+  id                String                @id @default(uuid()) @db.Uuid
+  farmId            String                @map("farm_id") @db.Uuid
+  animalId          String                @map("animal_id") @db.Uuid
+  conditionName     String                @map("condition_name") @db.VarChar(140)
+  symptoms          String?               @db.VarChar(500)
+  medicationName    String?               @map("medication_name") @db.VarChar(140)
+  dosage            String?               @db.VarChar(100)
+  vetName           String?               @map("vet_name") @db.VarChar(120)
+  treatmentDate     DateTime              @map("treatment_date") @db.Date
+  withdrawalEndDate DateTime?             @map("withdrawal_end_date") @db.Date
+  status            HealthTreatmentStatus @default(ONGOING)
+  costKes           Decimal?              @map("cost_kes") @db.Decimal(12, 2)
+  notes             String?               @db.VarChar(500)
+  recordedById      String                @map("recorded_by_id") @db.Uuid
+  version           Int                   @default(1)
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime              @updatedAt @map("updated_at") @db.Timestamptz
+
+  farm       Farm   @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  animal     Animal @relation(fields: [animalId], references: [id], onDelete: Cascade)
+  recordedBy User   @relation("TreatmentRecorder", fields: [recordedById], references: [id])
+
+  @@index([farmId, withdrawalEndDate])
+  @@index([farmId, status])
+  @@index([farmId, animalId, treatmentDate(sort: Desc)])
+  @@map("health_treatments")
 }

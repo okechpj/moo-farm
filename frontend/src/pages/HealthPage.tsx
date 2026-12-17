@@ -1,0 +1,1317 @@
+import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useSearchParams } from 'react-router-dom';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Edit3,
+  HeartPulse,
+  Plus,
+  ShieldAlert,
+  Stethoscope,
+  Syringe,
+  X,
+} from 'lucide-react';
+import { AlertBanner, Badge, Button, Card, InitialsAvatar, Input } from '../components/ui';
+import { tFmt, useT } from '../i18n/translations';
+import { ApiClientError, apiRequest } from '../lib/apiClient';
+import {
+  formatKes,
+  formatNairobiDate,
+  getNairobiTodayDate,
+} from '../lib/formatters';
+import { useAuthStore } from '../stores/authStore';
+import {
+  AnimalItem,
+  AppetiteLevel,
+  CowMood,
+  HealthCheckInItem,
+  HealthSummaryData,
+  HealthTreatmentItem,
+  HealthTreatmentStatus,
+  VaccinationItem,
+  WaterIntakeLevel,
+} from '../types/api';
+
+type TabKey = 'check-ins' | 'treatments' | 'vaccinations';
+
+const MOOD_OPTIONS: CowMood[] = ['HAPPY', 'CALM', 'RESTLESS', 'LETHARGIC', 'DISTRESSED'];
+const APPETITE_OPTIONS: AppetiteLevel[] = ['NORMAL', 'REDUCED', 'NONE'];
+const WATER_OPTIONS: WaterIntakeLevel[] = ['NORMAL', 'LOW', 'HIGH'];
+const TREATMENT_STATUS_OPTIONS: HealthTreatmentStatus[] = ['ONGOING', 'FOLLOW_UP', 'RECOVERED'];
+
+function addDaysToDateStr(dateStr: string, days: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+  const dt = new Date(`${dateStr}T00:00:00.000Z`);
+  if (Number.isNaN(dt.getTime())) return dateStr;
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
+}
+
+export function HealthPage() {
+  const t = useT();
+  const locale = useAuthStore((s) => s.locale);
+  const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeMembership = useAuthStore((s) => s.getActiveMembership());
+  const farmId = activeMembership?.farmId ?? '';
+  const perms = new Set(activeMembership?.permissions ?? []);
+
+  const canCreateCheckIn = perms.has('health.create');
+  const canManageHealth = perms.has('health.manage');
+  const canViewExpenses = perms.has('expenses.view');
+
+  const reqTab = searchParams.get('tab') as TabKey | null;
+  const activeTab: TabKey =
+    reqTab === 'treatments' || reqTab === 'vaccinations' ? reqTab : 'check-ins';
+
+  // Queries
+  const animalsQuery = useQuery({
+    queryKey: ['animals', farmId],
+    queryFn: () => apiRequest<{ animals: AnimalItem[] }>(`/farms/${farmId}/animals`),
+    enabled: Boolean(farmId),
+  });
+
+  const summaryQuery = useQuery({
+    queryKey: ['health-summary', farmId],
+    queryFn: () => apiRequest<HealthSummaryData>(`/farms/${farmId}/health/summary`),
+    enabled: Boolean(farmId),
+  });
+
+  const checkInsQuery = useQuery({
+    queryKey: ['health-check-ins', farmId],
+    queryFn: () =>
+      apiRequest<{ checkIns: HealthCheckInItem[] }>(`/farms/${farmId}/health/check-ins?limit=40`),
+    enabled: Boolean(farmId) && activeTab === 'check-ins',
+  });
+
+  const treatmentsQuery = useQuery({
+    queryKey: ['health-treatments', farmId],
+    queryFn: () =>
+      apiRequest<{ treatments: HealthTreatmentItem[] }>(
+        `/farms/${farmId}/health/treatments?limit=50`,
+      ),
+    enabled: Boolean(farmId) && activeTab === 'treatments',
+  });
+
+  const vaccinationsQuery = useQuery({
+    queryKey: ['health-vaccinations', farmId],
+    queryFn: () =>
+      apiRequest<{ vaccinations: VaccinationItem[] }>(
+        `/farms/${farmId}/health/vaccinations?limit=50`,
+      ),
+    enabled: Boolean(farmId) && activeTab === 'vaccinations',
+  });
+
+  const animals = animalsQuery.data?.animals ?? [];
+  const activeAnimals = animals.filter((a) => a.status !== 'SOLD' && a.status !== 'DECEASED');
+
+  // Daily Check-In form state
+  const [checkInAnimalId, setCheckInAnimalId] = useState(searchParams.get('animalId') ?? '');
+  const [checkInDate, setCheckInDate] = useState(getNairobiTodayDate());
+  const [mood, setMood] = useState<CowMood>('CALM');
+  const [appetite, setAppetite] = useState<AppetiteLevel>('NORMAL');
+  const [waterIntake, setWaterIntake] = useState<WaterIntakeLevel>('NORMAL');
+  const [temperatureC, setTemperatureC] = useState('');
+  const [checkInNotes, setCheckInNotes] = useState('');
+  const [checkInFeedback, setCheckInFeedback] = useState<{
+    tone: 'success' | 'error';
+    msg: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!checkInAnimalId && activeAnimals.length > 0) {
+      setCheckInAnimalId(activeAnimals[0].id);
+    }
+  }, [checkInAnimalId, activeAnimals]);
+
+  const createCheckInMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ checkIn: HealthCheckInItem }>(`/farms/${farmId}/health/check-ins`, {
+        method: 'POST',
+        body: {
+          animalId: checkInAnimalId,
+          checkInDate,
+          mood,
+          appetite,
+          waterIntake,
+          temperatureC: temperatureC !== '' ? Number(temperatureC) : null,
+          notes: checkInNotes.trim() || null,
+        },
+      }),
+    onSuccess: () => {
+      setTemperatureC('');
+      setCheckInNotes('');
+      setMood('CALM');
+      setAppetite('NORMAL');
+      setWaterIntake('NORMAL');
+      setCheckInFeedback({ tone: 'success', msg: t.health.checkInSaved });
+      queryClient.invalidateQueries({ queryKey: ['health-check-ins', farmId] });
+      queryClient.invalidateQueries({ queryKey: ['health-summary', farmId] });
+      queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+    },
+    onError: (err) => {
+      setCheckInFeedback({
+        tone: 'error',
+        msg: err instanceof ApiClientError ? err.message : t.health.checkInError,
+      });
+    },
+  });
+
+  // Treatment modal state
+  const [treatmentModalOpen, setTreatmentModalOpen] = useState(false);
+  const [editingTreatment, setEditingTreatment] = useState<HealthTreatmentItem | null>(null);
+  const [trAnimalId, setTrAnimalId] = useState('');
+  const [trCondition, setTrCondition] = useState('');
+  const [trSymptoms, setTrSymptoms] = useState('');
+  const [trMedication, setTrMedication] = useState('');
+  const [trDosage, setTrDosage] = useState('');
+  const [trVet, setTrVet] = useState('');
+  const [trDate, setTrDate] = useState(getNairobiTodayDate());
+  const [trWithdrawalDays, setTrWithdrawalDays] = useState('0');
+  const [trWithdrawalEnd, setTrWithdrawalEnd] = useState('');
+  const [trStatus, setTrStatus] = useState<HealthTreatmentStatus>('ONGOING');
+  const [trCost, setTrCost] = useState('');
+  const [trNotes, setTrNotes] = useState('');
+  const [trError, setTrError] = useState<string | null>(null);
+  const [treatmentFeedback, setTreatmentFeedback] = useState<{
+    tone: 'success' | 'error';
+    msg: string;
+  } | null>(null);
+
+  function openAddTreatment() {
+    setEditingTreatment(null);
+    setTrAnimalId(activeAnimals[0]?.id ?? '');
+    setTrCondition('');
+    setTrSymptoms('');
+    setTrMedication('');
+    setTrDosage('');
+    setTrVet('');
+    setTrDate(getNairobiTodayDate());
+    setTrWithdrawalDays('0');
+    setTrWithdrawalEnd('');
+    setTrStatus('ONGOING');
+    setTrCost('');
+    setTrNotes('');
+    setTrError(null);
+    setTreatmentModalOpen(true);
+  }
+
+  function openEditTreatment(tr: HealthTreatmentItem) {
+    setEditingTreatment(tr);
+    setTrAnimalId(tr.animalId);
+    setTrCondition(tr.conditionName);
+    setTrSymptoms(tr.symptoms ?? '');
+    setTrMedication(tr.medicationName ?? '');
+    setTrDosage(tr.dosage ?? '');
+    setTrVet(tr.vetName ?? '');
+    setTrDate(tr.treatmentDate);
+    setTrWithdrawalDays('0');
+    setTrWithdrawalEnd(tr.withdrawalEndDate ?? '');
+    setTrStatus(tr.status);
+    setTrCost(tr.costKes !== null ? String(tr.costKes) : '');
+    setTrNotes(tr.notes ?? '');
+    setTrError(null);
+    setTreatmentModalOpen(true);
+  }
+
+  const saveTreatmentMutation = useMutation({
+    mutationFn: () => {
+      if (editingTreatment) {
+        return apiRequest(`/farms/${farmId}/health/treatments/${editingTreatment.id}`, {
+          method: 'PATCH',
+          body: {
+            conditionName: trCondition.trim(),
+            symptoms: trSymptoms.trim() || null,
+            medicationName: trMedication.trim() || null,
+            dosage: trDosage.trim() || null,
+            vetName: trVet.trim() || null,
+            withdrawalEndDate: trWithdrawalEnd || null,
+            status: trStatus,
+            ...(canViewExpenses ? { costKes: trCost !== '' ? Number(trCost) : null } : {}),
+            notes: trNotes.trim() || null,
+          },
+        });
+      }
+      const withdrawalDaysNum = Number(trWithdrawalDays || 0);
+      return apiRequest(`/farms/${farmId}/health/treatments`, {
+        method: 'POST',
+        body: {
+          animalId: trAnimalId,
+          conditionName: trCondition.trim(),
+          symptoms: trSymptoms.trim() || null,
+          medicationName: trMedication.trim() || null,
+          dosage: trDosage.trim() || null,
+          vetName: trVet.trim() || null,
+          treatmentDate: trDate,
+          withdrawalDays: withdrawalDaysNum > 0 ? withdrawalDaysNum : 0,
+          status: trStatus,
+          ...(canViewExpenses ? { costKes: trCost !== '' ? Number(trCost) : null } : {}),
+          notes: trNotes.trim() || null,
+        },
+      });
+    },
+    onSuccess: () => {
+      setTreatmentModalOpen(false);
+      setTreatmentFeedback({
+        tone: 'success',
+        msg: editingTreatment ? t.health.treatmentUpdated : t.health.treatmentSaved,
+      });
+      queryClient.invalidateQueries({ queryKey: ['health-treatments', farmId] });
+      queryClient.invalidateQueries({ queryKey: ['health-summary', farmId] });
+      queryClient.invalidateQueries({ queryKey: ['milk-summary', farmId] });
+      queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+    },
+    onError: (err) => {
+      setTrError(err instanceof ApiClientError ? err.message : t.health.treatmentError);
+    },
+  });
+
+  const markRecoveredMutation = useMutation({
+    mutationFn: (treatmentId: string) =>
+      apiRequest(`/farms/${farmId}/health/treatments/${treatmentId}`, {
+        method: 'PATCH',
+        body: { status: 'RECOVERED' },
+      }),
+    onSuccess: () => {
+      setTreatmentFeedback({ tone: 'success', msg: t.health.treatmentUpdated });
+      queryClient.invalidateQueries({ queryKey: ['health-treatments', farmId] });
+      queryClient.invalidateQueries({ queryKey: ['health-summary', farmId] });
+      queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+    },
+  });
+
+  // Vaccination modal state
+  const [vaccineModalOpen, setVaccineModalOpen] = useState(false);
+  const [editingVaccine, setEditingVaccine] = useState<VaccinationItem | null>(null);
+  const [vacAnimalId, setVacAnimalId] = useState('');
+  const [vacName, setVacName] = useState('');
+  const [vacAdminDate, setVacAdminDate] = useState(getNairobiTodayDate());
+  const [vacNextDue, setVacNextDue] = useState('');
+  const [vacDose, setVacDose] = useState('');
+  const [vacBy, setVacBy] = useState('');
+  const [vacBatch, setVacBatch] = useState('');
+  const [vacNotes, setVacNotes] = useState('');
+  const [vacError, setVacError] = useState<string | null>(null);
+  const [vaccineFeedback, setVaccineFeedback] = useState<{
+    tone: 'success' | 'error';
+    msg: string;
+  } | null>(null);
+
+  function openAddVaccine() {
+    setEditingVaccine(null);
+    setVacAnimalId(activeAnimals[0]?.id ?? '');
+    setVacName('');
+    setVacAdminDate(getNairobiTodayDate());
+    setVacNextDue('');
+    setVacDose('');
+    setVacBy('');
+    setVacBatch('');
+    setVacNotes('');
+    setVacError(null);
+    setVaccineModalOpen(true);
+  }
+
+  function openEditVaccine(v: VaccinationItem) {
+    setEditingVaccine(v);
+    setVacAnimalId(v.animalId);
+    setVacName(v.vaccineName);
+    setVacAdminDate(v.administeredDate);
+    setVacNextDue(v.nextDueDate ?? '');
+    setVacDose(v.dose ?? '');
+    setVacBy(v.administeredBy ?? '');
+    setVacBatch(v.batchNumber ?? '');
+    setVacNotes(v.notes ?? '');
+    setVacError(null);
+    setVaccineModalOpen(true);
+  }
+
+  const saveVaccineMutation = useMutation({
+    mutationFn: () => {
+      const payload = {
+        vaccineName: vacName.trim(),
+        administeredDate: vacAdminDate,
+        nextDueDate: vacNextDue || null,
+        dose: vacDose.trim() || null,
+        administeredBy: vacBy.trim() || null,
+        batchNumber: vacBatch.trim() || null,
+        notes: vacNotes.trim() || null,
+      };
+      if (editingVaccine) {
+        return apiRequest(`/farms/${farmId}/health/vaccinations/${editingVaccine.id}`, {
+          method: 'PATCH',
+          body: payload,
+        });
+      }
+      return apiRequest(`/farms/${farmId}/health/vaccinations`, {
+        method: 'POST',
+        body: { ...payload, animalId: vacAnimalId },
+      });
+    },
+    onSuccess: () => {
+      setVaccineModalOpen(false);
+      setVaccineFeedback({
+        tone: 'success',
+        msg: editingVaccine ? t.health.vaccinationUpdated : t.health.vaccinationSaved,
+      });
+      queryClient.invalidateQueries({ queryKey: ['health-vaccinations', farmId] });
+      queryClient.invalidateQueries({ queryKey: ['health-summary', farmId] });
+      queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
+    },
+    onError: (err) => {
+      setVacError(err instanceof ApiClientError ? err.message : t.health.vaccinationError);
+    },
+  });
+
+  const summary = summaryQuery.data;
+  const withdrawalDaysInt = Number(trWithdrawalDays || 0);
+  const previewEndDate =
+    !editingTreatment && withdrawalDaysInt > 0 && trDate
+      ? addDaysToDateStr(trDate, withdrawalDaysInt - 1)
+      : null;
+  const previewSafeDate = previewEndDate ? addDaysToDateStr(previewEndDate, 1) : null;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold text-slate-900">{t.health.title}</h1>
+          <p className="text-sm text-slate-600">{t.health.subtitle}</p>
+        </div>
+
+        {canManageHealth && activeAnimals.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="md" onClick={openAddTreatment}>
+              <Stethoscope className="h-4 w-4" />
+              {t.health.logTreatmentBtn}
+            </Button>
+            <Button type="button" size="md" variant="secondary" onClick={openAddVaccine}>
+              <Syringe className="h-4 w-4" />
+              {t.health.logVaccinationBtn}
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {/* Active Milk Withdrawal Alerts */}
+      {summary && summary.activeWithdrawals.length > 0 && (
+        <div className="space-y-2">
+          {summary.activeWithdrawals.map((alert) => (
+            <AlertBanner
+              key={alert.treatmentId}
+              tone="error"
+              title={tFmt(t.health.withdrawalBannerTitle, {
+                name: alert.animalName,
+                tag: alert.animalTag,
+              })}
+              message={tFmt(t.health.withdrawalBannerMsg, {
+                safeDate: formatNairobiDate(alert.safeToSellDate, locale),
+                days: alert.daysRemaining,
+                condition: alert.conditionName,
+                med: alert.medicationName ? ` (${alert.medicationName})` : '',
+              })}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Overdue / Due Soon Vaccination Reminders */}
+      {summary && summary.vaccinationAlerts.length > 0 && (
+        <div className="space-y-2">
+          {summary.vaccinationAlerts.slice(0, 3).map((vac) => (
+            <AlertBanner
+              key={vac.id}
+              tone="warning"
+              title={tFmt(
+                vac.dueStatus === 'OVERDUE'
+                  ? t.health.vaccineOverdueBannerTitle
+                  : t.health.vaccineDueSoonBannerTitle,
+                { name: vac.animalName },
+              )}
+              message={tFmt(t.health.vaccineAlertMsg, {
+                vaccine: vac.vaccineName,
+                date: vac.nextDueDate ? formatNairobiDate(vac.nextDueDate, locale) : '',
+                tag: vac.animalTag,
+              })}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Health Summary KPIs */}
+      {summary && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <Card className={summary.activeWithdrawalsCount > 0 ? 'border-red-300 bg-red-50/40' : ''}>
+            <p className="text-xs font-semibold text-slate-500">{t.health.kpiActiveWithdrawals}</p>
+            <p
+              className={`mt-1 text-2xl font-extrabold ${
+                summary.activeWithdrawalsCount > 0 ? 'text-red-700' : 'text-[#1b6b3a]'
+              }`}
+            >
+              {summary.activeWithdrawalsCount}
+            </p>
+          </Card>
+
+          <Card>
+            <p className="text-xs font-semibold text-slate-500">{t.health.kpiCheckedInToday}</p>
+            <p className="mt-1 text-2xl font-extrabold text-slate-900">
+              {tFmt(t.health.checkedInRatio, {
+                done: summary.checkedInTodayCount,
+                total: summary.totalActiveCows,
+              })}
+            </p>
+          </Card>
+
+          <Card>
+            <p className="text-xs font-semibold text-slate-500">{t.health.kpiOngoingTreatments}</p>
+            <p className="mt-1 text-2xl font-extrabold text-slate-900">
+              {summary.ongoingTreatmentsCount}
+            </p>
+          </Card>
+
+          <Card>
+            <p className="text-xs font-semibold text-slate-500">{t.health.kpiDueVaccines}</p>
+            <p
+              className={`mt-1 text-2xl font-extrabold ${
+                summary.overdueVaccinationsCount > 0 ? 'text-amber-700' : 'text-slate-900'
+              }`}
+            >
+              {summary.overdueVaccinationsCount + summary.dueSoonVaccinationsCount}
+            </p>
+          </Card>
+        </div>
+      )}
+
+      {/* Section Tabs */}
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        <button
+          type="button"
+          onClick={() => setSearchParams({ tab: 'check-ins' })}
+          className={`shrink-0 rounded-xl px-4 py-2.5 text-sm font-bold ${
+            activeTab === 'check-ins'
+              ? 'bg-[#1b6b3a] text-white'
+              : 'bg-white border border-slate-200 text-slate-700'
+          }`}
+        >
+          {t.health.tabCheckIns}
+        </button>
+        <button
+          type="button"
+          onClick={() => setSearchParams({ tab: 'treatments' })}
+          className={`shrink-0 rounded-xl px-4 py-2.5 text-sm font-bold ${
+            activeTab === 'treatments'
+              ? 'bg-[#1b6b3a] text-white'
+              : 'bg-white border border-slate-200 text-slate-700'
+          }`}
+        >
+          {t.health.tabTreatments}
+        </button>
+        <button
+          type="button"
+          onClick={() => setSearchParams({ tab: 'vaccinations' })}
+          className={`shrink-0 rounded-xl px-4 py-2.5 text-sm font-bold ${
+            activeTab === 'vaccinations'
+              ? 'bg-[#1b6b3a] text-white'
+              : 'bg-white border border-slate-200 text-slate-700'
+          }`}
+        >
+          {t.health.tabVaccinations}
+        </button>
+      </div>
+
+      {/* TAB 1: DAILY CHECK-INS */}
+      {activeTab === 'check-ins' && (
+        <div className="space-y-5">
+          {canCreateCheckIn && (
+            <Card className="border-2 border-[#1b6b3a]/20">
+              <div className="flex items-center gap-2">
+                <HeartPulse className="h-5 w-5 text-[#1b6b3a]" />
+                <h2 className="text-lg font-extrabold text-slate-900">
+                  {t.health.recordCheckInTitle}
+                </h2>
+              </div>
+
+              {activeAnimals.length === 0 ? (
+                <div className="mt-3 space-y-3">
+                  <p className="text-sm text-slate-600">{t.health.addCowFirst}</p>
+                  <Link
+                    to="/cows"
+                    className="inline-flex items-center justify-center rounded-xl bg-[#1b6b3a] px-4 py-2.5 text-sm font-bold text-white"
+                  >
+                    {t.milk.goToMyCows}
+                  </Link>
+                </div>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setCheckInFeedback(null);
+                    createCheckInMutation.mutate();
+                  }}
+                  className="mt-4 space-y-4"
+                >
+                  {checkInFeedback && (
+                    <AlertBanner tone={checkInFeedback.tone} message={checkInFeedback.msg} />
+                  )}
+
+                  {/* Single-cow auto-select OR multi-cow dropdown */}
+                  {activeAnimals.length === 1 ? (
+                    <div className="flex items-center gap-3 rounded-xl bg-[#f6f9f4] px-3.5 py-2.5">
+                      <InitialsAvatar name={activeAnimals[0].name} size="sm" />
+                      <div>
+                        <p className="text-sm font-bold text-slate-900">{activeAnimals[0].name}</p>
+                        <p className="text-xs text-slate-500">
+                          {tFmt(t.health.autoSelectedTag, { tag: activeAnimals[0].tagNumber })}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="checkin-cow"
+                        className="block text-sm font-semibold text-slate-800"
+                      >
+                        {t.health.selectCowLabel}
+                      </label>
+                      <select
+                        id="checkin-cow"
+                        value={checkInAnimalId}
+                        onChange={(e) => setCheckInAnimalId(e.target.value)}
+                        required
+                        className="w-full min-h-[48px] rounded-xl border-2 border-slate-200 bg-white px-3.5 text-base font-semibold text-slate-900 focus:border-[#1b6b3a] focus:outline-none"
+                      >
+                        {activeAnimals.map((cow) => (
+                          <option key={cow.id} value={cow.id}>
+                            {cow.name} ({cow.tagNumber})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {/* Mood Pills */}
+                  <div className="space-y-1.5">
+                    <span className="block text-sm font-semibold text-slate-800">
+                      {t.health.moodLabel}
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                      {MOOD_OPTIONS.map((opt) => {
+                        const isConcern = opt === 'LETHARGIC' || opt === 'DISTRESSED';
+                        const active = mood === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => setMood(opt)}
+                            className={`min-h-[44px] rounded-xl border-2 px-2 text-xs sm:text-sm font-bold transition-colors ${
+                              active
+                                ? isConcern
+                                  ? 'border-amber-500 bg-amber-50 text-amber-900'
+                                  : 'border-[#1b6b3a] bg-[#e6f2ea] text-[#14532d]'
+                                : 'border-slate-200 bg-white text-slate-700'
+                            }`}
+                          >
+                            {t.statuses.mood[opt]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Appetite & Water Intake */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <span className="block text-sm font-semibold text-slate-800">
+                        {t.health.appetiteLabel}
+                      </span>
+                      <div className="grid grid-cols-3 gap-2">
+                        {APPETITE_OPTIONS.map((opt) => (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => setAppetite(opt)}
+                            className={`min-h-[44px] rounded-xl border-2 text-xs sm:text-sm font-bold ${
+                              appetite === opt
+                                ? opt === 'NORMAL'
+                                  ? 'border-[#1b6b3a] bg-[#e6f2ea] text-[#14532d]'
+                                  : 'border-amber-500 bg-amber-50 text-amber-900'
+                                : 'border-slate-200 bg-white text-slate-700'
+                            }`}
+                          >
+                            {t.statuses.appetite[opt]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <span className="block text-sm font-semibold text-slate-800">
+                        {t.health.waterIntakeLabel}
+                      </span>
+                      <div className="grid grid-cols-3 gap-2">
+                        {WATER_OPTIONS.map((opt) => (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => setWaterIntake(opt)}
+                            className={`min-h-[44px] rounded-xl border-2 text-xs sm:text-sm font-bold ${
+                              waterIntake === opt
+                                ? opt === 'LOW'
+                                  ? 'border-amber-500 bg-amber-50 text-amber-900'
+                                  : 'border-[#1b6b3a] bg-[#e6f2ea] text-[#14532d]'
+                                : 'border-slate-200 bg-white text-slate-700'
+                            }`}
+                          >
+                            {t.statuses.waterIntake[opt]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <Input
+                      label={t.health.checkInDateLabel}
+                      type="date"
+                      value={checkInDate}
+                      onChange={(e) => setCheckInDate(e.target.value)}
+                      required
+                    />
+                    <Input
+                      label={t.health.temperatureLabel}
+                      type="number"
+                      inputMode="decimal"
+                      step="0.1"
+                      min="34"
+                      max="44"
+                      placeholder={t.health.temperaturePlaceholder}
+                      value={temperatureC}
+                      onChange={(e) => setTemperatureC(e.target.value)}
+                    />
+                  </div>
+
+                  <Input
+                    label={t.health.notesLabel}
+                    placeholder={t.health.checkInNotesPlaceholder}
+                    value={checkInNotes}
+                    onChange={(e) => setCheckInNotes(e.target.value)}
+                  />
+
+                  <Button
+                    type="submit"
+                    loading={createCheckInMutation.isPending}
+                    className="w-full"
+                  >
+                    {t.health.saveCheckInBtn}
+                  </Button>
+                </form>
+              )}
+            </Card>
+          )}
+
+          {/* Recent Check-Ins History */}
+          <Card>
+            <h2 className="text-base font-bold text-slate-900 mb-3">
+              {t.health.recentCheckInsTitle}
+            </h2>
+            {checkInsQuery.isLoading ? (
+              <p className="text-sm text-slate-500">{t.health.loadingHealth}</p>
+            ) : checkInsQuery.data?.checkIns.length === 0 ? (
+              <p className="text-sm text-slate-500">{t.health.noCheckIns}</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {checkInsQuery.data?.checkIns.map((ci) => (
+                  <div
+                    key={ci.id}
+                    className="py-3.5 flex flex-wrap items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          to={`/cows/${ci.animalId}`}
+                          className="font-bold text-slate-900 hover:text-[#1b6b3a] hover:underline"
+                        >
+                          {ci.animalName}
+                        </Link>
+                        <span className="text-xs font-mono text-slate-500">{ci.animalTag}</span>
+                        <Badge tone={ci.needsAttention ? 'amber' : 'green'}>
+                          {ci.needsAttention ? (
+                            <AlertTriangle className="h-3 w-3" />
+                          ) : (
+                            <CheckCircle2 className="h-3 w-3" />
+                          )}
+                          {ci.needsAttention ? t.health.needsAttentionBadge : t.health.healthyBadge}
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-slate-600">
+                        {t.health.moodLabel}: <strong>{t.statuses.mood[ci.mood]}</strong> •{' '}
+                        {t.health.appetiteLabel}: <strong>{t.statuses.appetite[ci.appetite]}</strong>{' '}
+                        • {t.health.waterIntakeLabel}:{' '}
+                        <strong>{t.statuses.waterIntake[ci.waterIntake]}</strong>
+                        {ci.temperatureC !== null
+                          ? ` • ${tFmt(t.health.tempShort, { temp: ci.temperatureC })}`
+                          : ''}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {formatNairobiDate(ci.checkInDate, locale)} •{' '}
+                        {tFmt(t.health.recordedBy, { name: ci.recordedBy.fullName })}
+                      </p>
+                      {ci.notes && <p className="text-xs text-slate-700">{ci.notes}</p>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* TAB 2: ILLNESS & TREATMENTS */}
+      {activeTab === 'treatments' && (
+        <div className="space-y-4">
+          {treatmentFeedback && (
+            <AlertBanner tone={treatmentFeedback.tone} message={treatmentFeedback.msg} />
+          )}
+
+          <Card>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h2 className="text-base font-bold text-slate-900">{t.health.treatmentsTitle}</h2>
+              {canManageHealth && activeAnimals.length > 0 && (
+                <Button type="button" size="md" variant="outline" onClick={openAddTreatment}>
+                  <Plus className="h-4 w-4" />
+                  {t.health.logTreatmentBtn}
+                </Button>
+              )}
+            </div>
+
+            {treatmentsQuery.isLoading ? (
+              <p className="text-sm text-slate-500">{t.health.loadingHealth}</p>
+            ) : treatmentsQuery.data?.treatments.length === 0 ? (
+              <p className="text-sm text-slate-500">{t.health.noTreatments}</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {treatmentsQuery.data?.treatments.map((tr) => (
+                  <div
+                    key={tr.id}
+                    className="py-3.5 flex flex-wrap items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-base font-extrabold text-slate-900">
+                          {tr.conditionName}
+                        </span>
+                        <Badge
+                          tone={
+                            tr.status === 'RECOVERED'
+                              ? 'green'
+                              : tr.status === 'FOLLOW_UP'
+                                ? 'blue'
+                                : 'amber'
+                          }
+                        >
+                          {t.statuses.treatment[tr.status]}
+                        </Badge>
+                        {tr.isWithdrawalActive && (
+                          <Badge tone="red">
+                            <ShieldAlert className="h-3 w-3" />
+                            {tFmt(t.health.withdrawalActiveBadge, {
+                              days: tr.withdrawalDaysRemaining,
+                            })}
+                          </Badge>
+                        )}
+                      </div>
+
+                      <p className="text-xs font-semibold text-slate-700">
+                        <Link
+                          to={`/cows/${tr.animalId}`}
+                          className="text-[#1b6b3a] hover:underline"
+                        >
+                          {tr.animalName}
+                        </Link>{' '}
+                        ({tr.animalTag}) • {formatNairobiDate(tr.treatmentDate, locale)}
+                        {tr.medicationName ? ` • ${tr.medicationName}` : ''}
+                        {tr.dosage ? ` (${tr.dosage})` : ''}
+                        {tr.vetName ? ` • ${tr.vetName}` : ''}
+                        {tr.costKes !== null ? ` • ${formatKes(tr.costKes)}` : ''}
+                      </p>
+
+                      {tr.safeToSellDate && (
+                        <p
+                          className={`text-xs font-medium ${
+                            tr.isWithdrawalActive ? 'text-red-700' : 'text-slate-500'
+                          }`}
+                        >
+                          {tFmt(t.health.withdrawalSafeOn, {
+                            date: formatNairobiDate(tr.safeToSellDate, locale),
+                          })}
+                        </p>
+                      )}
+
+                      {tr.symptoms && <p className="text-xs text-slate-600">{tr.symptoms}</p>}
+                      {tr.notes && <p className="text-xs text-slate-500">{tr.notes}</p>}
+                    </div>
+
+                    {canManageHealth && (
+                      <div className="flex flex-wrap gap-2">
+                        {tr.status !== 'RECOVERED' && (
+                          <Button
+                            type="button"
+                            size="md"
+                            variant="secondary"
+                            loading={markRecoveredMutation.isPending}
+                            onClick={() => markRecoveredMutation.mutate(tr.id)}
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                            {t.health.markRecoveredBtn}
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          size="md"
+                          variant="outline"
+                          onClick={() => openEditTreatment(tr)}
+                        >
+                          <Edit3 className="h-4 w-4" />
+                          {t.common.edit}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* TAB 3: VACCINATIONS */}
+      {activeTab === 'vaccinations' && (
+        <div className="space-y-4">
+          {vaccineFeedback && (
+            <AlertBanner tone={vaccineFeedback.tone} message={vaccineFeedback.msg} />
+          )}
+
+          <Card>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h2 className="text-base font-bold text-slate-900">{t.health.vaccinationsTitle}</h2>
+              {canManageHealth && activeAnimals.length > 0 && (
+                <Button type="button" size="md" variant="outline" onClick={openAddVaccine}>
+                  <Plus className="h-4 w-4" />
+                  {t.health.logVaccinationBtn}
+                </Button>
+              )}
+            </div>
+
+            {vaccinationsQuery.isLoading ? (
+              <p className="text-sm text-slate-500">{t.health.loadingHealth}</p>
+            ) : vaccinationsQuery.data?.vaccinations.length === 0 ? (
+              <p className="text-sm text-slate-500">{t.health.noVaccinations}</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {vaccinationsQuery.data?.vaccinations.map((v) => (
+                  <div
+                    key={v.id}
+                    className="py-3.5 flex flex-wrap items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-base font-extrabold text-slate-900">
+                          {v.vaccineName}
+                        </span>
+                        <Badge
+                          tone={
+                            v.dueStatus === 'OVERDUE'
+                              ? 'red'
+                              : v.dueStatus === 'DUE_SOON'
+                                ? 'amber'
+                                : v.dueStatus === 'UPCOMING'
+                                  ? 'green'
+                                  : 'slate'
+                          }
+                        >
+                          {t.statuses.vaccinationDue[v.dueStatus]}
+                        </Badge>
+                      </div>
+
+                      <p className="text-xs font-semibold text-slate-700">
+                        <Link
+                          to={`/cows/${v.animalId}`}
+                          className="text-[#1b6b3a] hover:underline"
+                        >
+                          {v.animalName}
+                        </Link>{' '}
+                        ({v.animalTag}) •{' '}
+                        {tFmt(t.health.givenOn, {
+                          date: formatNairobiDate(v.administeredDate, locale),
+                        })}
+                        {v.nextDueDate
+                          ? ` • ${tFmt(t.health.nextDueOn, {
+                              date: formatNairobiDate(v.nextDueDate, locale),
+                            })}`
+                          : ''}
+                      </p>
+
+                      {(v.dose || v.administeredBy || v.batchNumber) && (
+                        <p className="text-xs text-slate-500">
+                          {[v.dose, v.administeredBy, v.batchNumber].filter(Boolean).join(' • ')}
+                        </p>
+                      )}
+                      {v.notes && <p className="text-xs text-slate-600">{v.notes}</p>}
+                    </div>
+
+                    {canManageHealth && (
+                      <Button
+                        type="button"
+                        size="md"
+                        variant="outline"
+                        onClick={() => openEditVaccine(v)}
+                      >
+                        <Edit3 className="h-4 w-4" />
+                        {t.common.edit}
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* Add / Edit Treatment Modal */}
+      {treatmentModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="treatment-modal-title"
+            className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-white p-5 max-h-[92vh] overflow-y-auto safe-bottom"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h2 id="treatment-modal-title" className="text-lg font-extrabold text-slate-900">
+                {editingTreatment
+                  ? tFmt(t.health.treatmentModalEditTitle, { name: editingTreatment.animalName })
+                  : t.health.treatmentModalAddTitle}
+              </h2>
+              <button
+                type="button"
+                aria-label={t.common.close}
+                onClick={() => setTreatmentModalOpen(false)}
+                className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {trError && (
+              <div className="mt-3">
+                <AlertBanner tone="error" message={trError} />
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setTrError(null);
+                saveTreatmentMutation.mutate();
+              }}
+              className="mt-4 space-y-4"
+            >
+              {!editingTreatment && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="tr-cow"
+                    className="block text-sm font-semibold text-slate-800"
+                  >
+                    {t.health.selectCowLabel}
+                  </label>
+                  <select
+                    id="tr-cow"
+                    value={trAnimalId}
+                    onChange={(e) => setTrAnimalId(e.target.value)}
+                    required
+                    className="w-full min-h-[48px] rounded-xl border-2 border-slate-200 bg-white px-3.5 text-base font-medium text-slate-900 focus:border-[#1b6b3a] focus:outline-none"
+                  >
+                    {activeAnimals.map((cow) => (
+                      <option key={cow.id} value={cow.id}>
+                        {cow.name} ({cow.tagNumber})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <Input
+                label={t.health.conditionLabel}
+                placeholder={t.health.conditionPlaceholder}
+                value={trCondition}
+                onChange={(e) => setTrCondition(e.target.value)}
+                required
+              />
+
+              <Input
+                label={t.health.symptomsLabel}
+                placeholder={t.health.symptomsPlaceholder}
+                value={trSymptoms}
+                onChange={(e) => setTrSymptoms(e.target.value)}
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label={t.health.medicationLabel}
+                  placeholder={t.health.medicationPlaceholder}
+                  value={trMedication}
+                  onChange={(e) => setTrMedication(e.target.value)}
+                />
+                <Input
+                  label={t.health.dosageLabel}
+                  placeholder={t.health.dosagePlaceholder}
+                  value={trDosage}
+                  onChange={(e) => setTrDosage(e.target.value)}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label={t.health.vetNameLabel}
+                  placeholder={t.health.vetNamePlaceholder}
+                  value={trVet}
+                  onChange={(e) => setTrVet(e.target.value)}
+                />
+                {!editingTreatment ? (
+                  <Input
+                    label={t.health.treatmentDateLabel}
+                    type="date"
+                    value={trDate}
+                    onChange={(e) => setTrDate(e.target.value)}
+                    required
+                  />
+                ) : (
+                  <Input
+                    label={t.health.withdrawalEndDateLabel}
+                    type="date"
+                    value={trWithdrawalEnd}
+                    onChange={(e) => setTrWithdrawalEnd(e.target.value)}
+                  />
+                )}
+              </div>
+
+              {!editingTreatment && (
+                <div className="space-y-2">
+                  <Input
+                    label={t.health.withdrawalDaysLabel}
+                    type="number"
+                    min="0"
+                    max="90"
+                    value={trWithdrawalDays}
+                    onChange={(e) => setTrWithdrawalDays(e.target.value)}
+                    hint={t.health.withdrawalDaysHint}
+                  />
+                  {previewEndDate && previewSafeDate && (
+                    <AlertBanner
+                      tone="warning"
+                      message={tFmt(t.health.withdrawalPreview, {
+                        endDate: formatNairobiDate(previewEndDate, locale),
+                        safeDate: formatNairobiDate(previewSafeDate, locale),
+                      })}
+                    />
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="tr-status"
+                    className="block text-sm font-semibold text-slate-800"
+                  >
+                    {t.health.treatmentStatusLabel}
+                  </label>
+                  <select
+                    id="tr-status"
+                    value={trStatus}
+                    onChange={(e) => setTrStatus(e.target.value as HealthTreatmentStatus)}
+                    className="w-full min-h-[48px] rounded-xl border-2 border-slate-200 bg-white px-3.5 text-base font-medium text-slate-900 focus:border-[#1b6b3a] focus:outline-none"
+                  >
+                    {TREATMENT_STATUS_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {t.statuses.treatment[opt]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {canViewExpenses && (
+                  <Input
+                    label={t.health.costKesLabel}
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder={t.health.costKesPlaceholder}
+                    value={trCost}
+                    onChange={(e) => setTrCost(e.target.value)}
+                  />
+                )}
+              </div>
+
+              <Input
+                label={t.health.notesLabel}
+                placeholder={t.health.treatmentNotesPlaceholder}
+                value={trNotes}
+                onChange={(e) => setTrNotes(e.target.value)}
+              />
+
+              <div className="flex gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="flex-1"
+                  onClick={() => setTreatmentModalOpen(false)}
+                >
+                  {t.common.cancel}
+                </Button>
+                <Button type="submit" loading={saveTreatmentMutation.isPending} className="flex-1">
+                  {editingTreatment ? t.common.saveChanges : t.health.saveTreatmentBtn}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Vaccination Modal */}
+      {vaccineModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="vaccine-modal-title"
+            className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-white p-5 max-h-[92vh] overflow-y-auto safe-bottom"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h2 id="vaccine-modal-title" className="text-lg font-extrabold text-slate-900">
+                {editingVaccine
+                  ? tFmt(t.health.vaccineModalEditTitle, { name: editingVaccine.animalName })
+                  : t.health.vaccineModalAddTitle}
+              </h2>
+              <button
+                type="button"
+                aria-label={t.common.close}
+                onClick={() => setVaccineModalOpen(false)}
+                className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {vacError && (
+              <div className="mt-3">
+                <AlertBanner tone="error" message={vacError} />
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setVacError(null);
+                saveVaccineMutation.mutate();
+              }}
+              className="mt-4 space-y-4"
+            >
+              {!editingVaccine && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="vac-cow"
+                    className="block text-sm font-semibold text-slate-800"
+                  >
+                    {t.health.selectCowLabel}
+                  </label>
+                  <select
+                    id="vac-cow"
+                    value={vacAnimalId}
+                    onChange={(e) => setVacAnimalId(e.target.value)}
+                    required
+                    className="w-full min-h-[48px] rounded-xl border-2 border-slate-200 bg-white px-3.5 text-base font-medium text-slate-900 focus:border-[#1b6b3a] focus:outline-none"
+                  >
+                    {activeAnimals.map((cow) => (
+                      <option key={cow.id} value={cow.id}>
+                        {cow.name} ({cow.tagNumber})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <Input
+                label={t.health.vaccineNameLabel}
+                placeholder={t.health.vaccineNamePlaceholder}
+                value={vacName}
+                onChange={(e) => setVacName(e.target.value)}
+                required
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label={t.health.administeredDateLabel}
+                  type="date"
+                  value={vacAdminDate}
+                  onChange={(e) => setVacAdminDate(e.target.value)}
+                  required
+                />
+                <Input
+                  label={t.health.nextDueDateLabel}
+                  type="date"
+                  value={vacNextDue}
+                  onChange={(e) => setVacNextDue(e.target.value)}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label={t.health.doseLabel}
+                  placeholder={t.health.dosePlaceholder}
+                  value={vacDose}
+                  onChange={(e) => setVacDose(e.target.value)}
+                />
+                <Input
+                  label={t.health.administeredByLabel}
+                  placeholder={t.health.administeredByPlaceholder}
+                  value={vacBy}
+                  onChange={(e) => setVacBy(e.target.value)}
+                />
+              </div>
+
+              <Input
+                label={t.health.batchNumberLabel}
+                placeholder={t.health.batchNumberPlaceholder}
+                value={vacBatch}
+                onChange={(e) => setVacBatch(e.target.value)}
+              />
+
+              <Input
+                label={t.health.notesLabel}
+                placeholder={t.health.vaccineNotesPlaceholder}
+                value={vacNotes}
+                onChange={(e) => setVacNotes(e.target.value)}
+              />
+
+              <div className="flex gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="flex-1"
+                  onClick={() => setVaccineModalOpen(false)}
+                >
+                  {t.common.cancel}
+                </Button>
+                <Button type="submit" loading={saveVaccineMutation.isPending} className="flex-1">
+                  {editingVaccine ? t.common.saveChanges : t.health.saveVaccinationBtn}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -335,6 +335,8 @@ export function MilkPage() {
 
   const summary = summaryQuery.data;
   const supply = supplyQuery.data;
+  const activeWithdrawals = summary?.activeWithdrawals ?? [];
+  const selectedCowWithdrawal = activeWithdrawals.find((w) => w.animalId === animalId);
 
   return (
     <div className="space-y-5">
@@ -342,6 +344,27 @@ export function MilkPage() {
         <h1 className="text-2xl font-extrabold text-slate-900">{t.milk.title}</h1>
         <p className="text-sm text-slate-600">{t.milk.subtitle}</p>
       </div>
+
+      {/* Active Milk Withdrawal Alerts */}
+      {activeWithdrawals.length > 0 && (
+        <div className="space-y-2">
+          {activeWithdrawals.map((w) => (
+            <AlertBanner
+              key={w.treatmentId}
+              tone="error"
+              title={tFmt(t.dashboard.withdrawalAlertTitle, { name: w.animalName })}
+              message={tFmt(t.dashboard.withdrawalAlertMessage, {
+                name: w.animalName,
+                tag: w.animalTag,
+                safeDate: formatNairobiDate(w.safeToSellDate, locale),
+                days: w.daysRemaining,
+                condition: w.conditionName,
+                med: w.medicationName ? ` (${w.medicationName})` : '',
+              })}
+            />
+          ))}
+        </div>
+      )}
 
       {/* Production Drop Alerts */}
       {summary && summary.productionAlerts.length > 0 && (
@@ -389,6 +412,17 @@ export function MilkPage() {
               className="mt-4 space-y-4"
             >
               {feedback && <AlertBanner tone={feedback.tone} message={feedback.msg} />}
+
+              {selectedCowWithdrawal && (
+                <AlertBanner
+                  tone="error"
+                  message={tFmt(t.milk.withdrawalFormWarning, {
+                    name: selectedCowWithdrawal.animalName,
+                    endDate: formatNairobiDate(selectedCowWithdrawal.withdrawalEndDate, locale),
+                    safeDate: formatNairobiDate(selectedCowWithdrawal.safeToSellDate, locale),
+                  })}
+                />
+              )}
 
               {/* Single-cow auto-selected pill OR Multi-cow selector */}
               {activeMilkingAnimals.length === 1 ? (
@@ -690,6 +724,7 @@ export function MilkPage() {
                     >
                       {rec.animalName}
                     </Link>
+                    {rec.isWithheld && <Badge tone="red">{t.milk.withheldBadge}</Badge>}
                     {rec._pendingSync && <Badge tone="amber">{t.common.pendingSync}</Badge>}
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500">

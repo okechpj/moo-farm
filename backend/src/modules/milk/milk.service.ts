@@ -10,6 +10,7 @@ import {
 } from '../../utils/date';
 import { Errors } from '../../utils/errors';
 import { round2, toCents, toNumber } from '../../utils/numbers';
+import { getActiveMilkWithdrawals, isAnimalUnderWithdrawal } from '../health/health.service';
 import { DailyCowOutput, evaluateCowDropAlert, ProductionDropAlert } from './milk.analytics';
 
 function validateAllocations(
@@ -203,6 +204,8 @@ export async function createMilkRecord(
     );
   }
 
+  const underWithdrawal = await isAnimalUnderWithdrawal(farmId, animal.id, recordDate);
+
   const created = await prisma.$transaction(async (tx) => {
     const record = await tx.milkProduction.create({
       data: {
@@ -215,6 +218,7 @@ export async function createMilkRecord(
         homeUseLitres: round2(input.homeUseLitres),
         soldLitres: round2(input.soldLitres),
         spoiledLitres: round2(input.spoiledLitres),
+        isWithheld: underWithdrawal,
         notes: input.notes?.trim() || null,
         recordedById: actorUserId,
       },
@@ -543,6 +547,7 @@ export async function getMilkSummary(
       totalLitres: round2(d.totalLitres),
     })),
     productionAlerts,
+    activeWithdrawals: await getActiveMilkWithdrawals(farmId, todayStr),
   };
 }
 
