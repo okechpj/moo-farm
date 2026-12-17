@@ -117,6 +117,25 @@ enum HealthTreatmentStatus {
   FOLLOW_UP
 }
 
+enum ExpenseCategory {
+  FEED
+  VETERINARY
+  LABOR
+  EQUIPMENT
+  UTILITIES
+  TRANSPORT
+  BREEDING
+  OTHER
+}
+
+enum OtherIncomeCategory {
+  LIVESTOCK_SALE
+  MANURE_SALE
+  BREEDING_SERVICE
+  SUBSIDY_GRANT
+  OTHER
+}
+
 model User {
   id              String      @id @default(uuid()) @db.Uuid
   phone           String      @unique @db.VarChar(20)
@@ -150,6 +169,10 @@ model User {
   recordedCheckIns      HealthCheckIn[]  @relation("CheckInRecorder")
   recordedVaccinations  Vaccination[]    @relation("VaccinationRecorder")
   recordedTreatments    HealthTreatment[] @relation("TreatmentRecorder")
+  recordedExpenses      FarmExpense[]    @relation("ExpenseRecorder")
+  voidedExpenses        FarmExpense[]    @relation("ExpenseVoider")
+  recordedOtherIncome   OtherIncome[]    @relation("OtherIncomeRecorder")
+  voidedOtherIncome     OtherIncome[]    @relation("OtherIncomeVoider")
 
   @@index([phone])
   @@index([email])
@@ -202,6 +225,8 @@ model Farm {
   healthCheckIns     HealthCheckIn[]
   vaccinations       Vaccination[]
   healthTreatments   HealthTreatment[]
+  expenses           FarmExpense[]
+  otherIncomes       OtherIncome[]
 
   @@index([createdById])
   @@index([archivedAt])
@@ -611,4 +636,62 @@ model HealthTreatment {
   @@index([farmId, status])
   @@index([farmId, animalId, treatmentDate(sort: Desc)])
   @@map("health_treatments")
+}
+
+model FarmExpense {
+  id            String          @id @default(uuid()) @db.Uuid
+  farmId        String          @map("farm_id") @db.Uuid
+  expenseDate   DateTime        @map("expense_date") @db.Date
+  category      ExpenseCategory @default(OTHER)
+  description   String          @db.VarChar(200)
+  amountKes     Decimal         @map("amount_kes") @db.Decimal(12, 2)
+  paymentMethod PaymentMethod   @default(CASH) @map("payment_method")
+  vendorName    String?         @map("vendor_name") @db.VarChar(120)
+  referenceCode String?         @map("reference_code") @db.VarChar(80)
+  notes         String?         @db.VarChar(500)
+  recordedById  String          @map("recorded_by_id") @db.Uuid
+  isVoided      Boolean         @default(false) @map("is_voided")
+  voidedById    String?         @map("voided_by_id") @db.Uuid
+  voidReason    String?         @map("void_reason") @db.VarChar(255)
+  voidedAt      DateTime?       @map("voided_at") @db.Timestamptz
+  version       Int             @default(1)
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+
+  farm       Farm  @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  recordedBy User  @relation("ExpenseRecorder", fields: [recordedById], references: [id])
+  voidedBy   User? @relation("ExpenseVoider", fields: [voidedById], references: [id])
+
+  @@index([farmId, expenseDate(sort: Desc)])
+  @@index([farmId, category, isVoided])
+  @@map("farm_expenses")
+}
+
+model OtherIncome {
+  id            String              @id @default(uuid()) @db.Uuid
+  farmId        String              @map("farm_id") @db.Uuid
+  incomeDate    DateTime            @map("income_date") @db.Date
+  category      OtherIncomeCategory @default(OTHER)
+  description   String              @db.VarChar(200)
+  amountKes     Decimal             @map("amount_kes") @db.Decimal(12, 2)
+  paymentMethod PaymentMethod       @default(CASH) @map("payment_method")
+  payerName     String?             @map("payer_name") @db.VarChar(120)
+  referenceCode String?             @map("reference_code") @db.VarChar(80)
+  notes         String?             @map("notes") @db.VarChar(500)
+  recordedById  String              @map("recorded_by_id") @db.Uuid
+  isVoided      Boolean             @default(false) @map("is_voided")
+  voidedById    String?             @map("voided_by_id") @db.Uuid
+  voidReason    String?             @map("void_reason") @db.VarChar(255)
+  voidedAt      DateTime?           @map("voided_at") @db.Timestamptz
+  version       Int                 @default(1)
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime            @updatedAt @map("updated_at") @db.Timestamptz
+
+  farm       Farm  @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  recordedBy User  @relation("OtherIncomeRecorder", fields: [recordedById], references: [id])
+  voidedBy   User? @relation("OtherIncomeVoider", fields: [voidedById], references: [id])
+
+  @@index([farmId, incomeDate(sort: Desc)])
+  @@index([farmId, category, isVoided])
+  @@map("other_incomes")
 }

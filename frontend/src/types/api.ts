@@ -15,6 +15,21 @@ export type AppetiteLevel = 'NORMAL' | 'REDUCED' | 'NONE';
 export type WaterIntakeLevel = 'NORMAL' | 'LOW' | 'HIGH';
 export type HealthTreatmentStatus = 'ONGOING' | 'RECOVERED' | 'FOLLOW_UP';
 export type VaccinationDueStatus = 'OVERDUE' | 'DUE_SOON' | 'UPCOMING' | 'NONE';
+export type ExpenseCategory =
+  | 'FEED'
+  | 'VETERINARY'
+  | 'LABOR'
+  | 'EQUIPMENT'
+  | 'UTILITIES'
+  | 'TRANSPORT'
+  | 'BREEDING'
+  | 'OTHER';
+export type OtherIncomeCategory =
+  | 'LIVESTOCK_SALE'
+  | 'MANURE_SALE'
+  | 'BREEDING_SERVICE'
+  | 'SUBSIDY_GRANT'
+  | 'OTHER';
 
 export interface UserProfile {
   id: string;
@@ -584,4 +599,76 @@ export interface HealthSummaryData {
   activeWithdrawals: ActiveMilkWithdrawalAlert[];
   vaccinationAlerts: VaccinationItem[];
   cowsNeedingAttention: HealthCheckInItem[];
+}
+
+export interface FarmExpenseItem {
+  id: string;
+  farmId: string;
+  expenseDate: string;
+  category: ExpenseCategory;
+  description: string;
+  amountKes: number;
+  paymentMethod: PaymentMethod;
+  vendorName: string | null;
+  referenceCode: string | null;
+  notes: string | null;
+  isVoided: boolean;
+  voidReason: string | null;
+  voidedAt: string | null;
+  recordedBy: { id: string; fullName: string };
+  version: number;
+  createdAt: string;
+}
+
+export interface OtherIncomeItem {
+  id: string;
+  farmId: string;
+  incomeDate: string;
+  category: OtherIncomeCategory;
+  description: string;
+  amountKes: number;
+  paymentMethod: PaymentMethod;
+  payerName: string | null;
+  referenceCode: string | null;
+  notes: string | null;
+  isVoided: boolean;
+  voidReason: string | null;
+  voidedAt: string | null;
+  recordedBy: { id: string; fullName: string };
+  version: number;
+  createdAt: string;
+}
+
+export interface FinanceSummaryData {
+  period: {
+    from: string;
+    to: string;
+    days: number;
+    grouping: 'day' | 'month';
+  };
+  kpis: {
+    milkRevenueCollectedKes: number;
+    milkBilledKes: number;
+    otherIncomeKes: number;
+    totalCashInKes: number;
+    totalExpensesKes: number;
+    netCashFlowKes: number;
+    totalLitresProduced: number;
+    totalLitresDelivered: number;
+    costPerLitreKes: number | null;
+    revenuePerLitreKes: number | null;
+    billedPerLitreKes: number | null;
+    netMarginPerLitreKes: number | null;
+  };
+  expenseBreakdown: {
+    category: ExpenseCategory;
+    amountKes: number;
+    sharePct: number;
+  }[];
+  cashFlowSeries: {
+    period: string;
+    cashInKes: number;
+    expensesKes: number;
+    netKes: number;
+  }[];
 }
