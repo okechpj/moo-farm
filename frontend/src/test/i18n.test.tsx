@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { resetAllOfflineStorageForTests } from '../db/localDb';
 import { getTranslations } from '../i18n/translations';
 import { flushPendingLocaleSync, getPendingLocaleSync, updatePreferredLocale } from '../lib/localeSync';
+import { AppShell } from '../components/AppShell';
 import { CowsPage } from '../pages/CowsPage';
 import { CustomersPage } from '../pages/CustomersPage';
 import { DashboardPage } from '../pages/DashboardPage';
@@ -115,7 +116,7 @@ describe('Kiswahili / English i18n & PATCH /auth/me Sync', () => {
     }
   });
 
-  it('syncs language switch on SettingsPage to PATCH /auth/me and translates UI immediately', async () => {
+  it('syncs language switch in AppShell navbar to PATCH /auth/me and translates UI immediately', async () => {
     useAuthStore.getState().setSession(OWNER_SESSION);
 
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
@@ -143,17 +144,14 @@ describe('Kiswahili / English i18n & PATCH /auth/me Sync', () => {
       } as Response;
     });
 
-    renderWithProviders(<SettingsPage />, ['/settings?tab=account']);
+    renderWithProviders(<AppShell />, ['/']);
 
-    expect(screen.getByText('Farm Settings & Team')).toBeInTheDocument();
+    expect(screen.getAllByText('Dashboard').length).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Kiswahili' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to Kiswahili' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Mipangilio ya Shamba')).toBeInTheDocument();
-      expect(
-        screen.getByText('Chaguo la lugha limehifadhiwa kwenye akaunti yako.'),
-      ).toBeInTheDocument();
+      expect(screen.getAllByText('Muhtasari').length).toBeGreaterThan(0);
     });
 
     expect(useAuthStore.getState().locale).toBe('sw');
@@ -168,13 +166,10 @@ describe('Kiswahili / English i18n & PATCH /auth/me Sync', () => {
     );
 
     // Switch back to English and verify PATCH /auth/me sends 'en'
-    fireEvent.click(screen.getByRole('button', { name: 'English' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Badilisha kwenda English' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Farm Settings & Team')).toBeInTheDocument();
-      expect(
-        screen.getByText('Language preference saved to your account.'),
-      ).toBeInTheDocument();
+      expect(screen.getAllByText('Dashboard').length).toBeGreaterThan(0);
     });
 
     expect(useAuthStore.getState().locale).toBe('en');
@@ -186,6 +181,13 @@ describe('Kiswahili / English i18n & PATCH /auth/me Sync', () => {
         body: JSON.stringify({ preferredLocale: 'en' }),
       }),
     );
+  });
+
+  it('does not render language switch controls on SettingsPage', () => {
+    useAuthStore.getState().setSession(OWNER_SESSION);
+    renderWithProviders(<SettingsPage />, ['/settings?tab=account']);
+
+    expect(screen.queryByText('Language / Lugha')).not.toBeInTheDocument();
   });
 
   it('queues offline language changes and flushes to PATCH /auth/me on reconnect', async () => {
@@ -239,15 +241,9 @@ describe('Kiswahili / English i18n & PATCH /auth/me Sync', () => {
       }),
     } as Response);
 
-    renderWithProviders(<SettingsPage />, ['/settings?tab=account']);
-    fireEvent.click(screen.getByRole('button', { name: 'Kiswahili' }));
-
-    await waitFor(() => {
-      expect(
-        screen.getByText(/HTTP 503: Could not connect to the database/i),
-      ).toBeInTheDocument();
-    });
-
+    const res = await updatePreferredLocale('sw');
+    expect(res.synced).toBe(false);
+    expect(res.error).toMatch(/HTTP 503: Could not connect to the database/i);
     expect(getPendingLocaleSync()).toBe('sw');
   });
 

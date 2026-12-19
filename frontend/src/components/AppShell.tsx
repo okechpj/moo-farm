@@ -6,6 +6,7 @@ import {
   CheckSquare,
   Clock,
   Droplets,
+  Globe,
   Heart,
   HeartPulse,
   LayoutDashboard,
@@ -23,8 +24,10 @@ import {
 } from 'lucide-react';
 import { useT } from '../i18n/translations';
 import { apiRequest } from '../lib/apiClient';
+import { updatePreferredLocale } from '../lib/localeSync';
 import { useAuthStore } from '../stores/authStore';
 import { useSyncStore } from '../stores/syncStore';
+import { LocaleCode } from '../types/api';
 import { SyncStatusModal } from './SyncStatusModal';
 import { Badge, InitialsAvatar } from './ui';
 
@@ -42,11 +45,13 @@ export function AppShell() {
   const t = useT();
   const navigate = useNavigate();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [isUpdatingLocale, setIsUpdatingLocale] = useState(false);
 
   const user = useAuthStore((s) => s.user);
   const memberships = useAuthStore((s) => s.memberships);
   const activeFarmId = useAuthStore((s) => s.activeFarmId);
   const setActiveFarmId = useAuthStore((s) => s.setActiveFarmId);
+  const locale = useAuthStore((s) => s.locale);
   const isOnline = useAuthStore((s) => s.isOnline);
   const clearSession = useAuthStore((s) => s.clearSession);
   const activeMembership = useAuthStore((s) => s.getActiveMembership());
@@ -78,6 +83,16 @@ export function AppShell() {
 
   const visibleNavItems = allNavItems.filter((item) => perms.has(item.permission));
   const mobilePrimaryItems = visibleNavItems.filter((i) => i.mobilePrimary).slice(0, 4);
+
+  async function handleToggleLocale() {
+    const nextLocale: LocaleCode = locale === 'en' ? 'sw' : 'en';
+    setIsUpdatingLocale(true);
+    try {
+      await updatePreferredLocale(nextLocale);
+    } finally {
+      setIsUpdatingLocale(false);
+    }
+  }
 
   async function handleLogout() {
     try {
@@ -212,6 +227,18 @@ export function AppShell() {
                   ))}
                 </select>
               )}
+
+              <button
+                type="button"
+                onClick={() => void handleToggleLocale()}
+                disabled={isUpdatingLocale}
+                aria-label={t.nav.switchLanguage}
+                title={t.nav.switchLanguage}
+                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700 hover:bg-slate-200/70 disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                <Globe className="h-3.5 w-3.5 text-[#1b6b3a]" />
+                <span>{locale === 'en' ? 'EN' : 'SW'}</span>
+              </button>
 
               <button
                 type="button"

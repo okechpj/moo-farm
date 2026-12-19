@@ -70,6 +70,7 @@ const en = {
     mainNav: 'Main navigation',
     mobileBottomNav: 'Mobile bottom navigation',
     closeMenu: 'Close menu',
+    switchLanguage: 'Switch to Kiswahili',
   },
   auth: {
     loginTitle: 'Welcome back',
@@ -1194,6 +1195,7 @@ const sw: TranslationDict = {
     mainNav: 'Menyu kuu',
     mobileBottomNav: 'Menyu ya chini ya simu',
     closeMenu: 'Funga menyu',
+    switchLanguage: 'Badilisha kwenda English',
   },
   auth: {
     loginTitle: 'Karibu tena',

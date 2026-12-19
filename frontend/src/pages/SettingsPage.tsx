@@ -14,10 +14,9 @@ import {
   X,
 } from 'lucide-react';
 import { AlertBanner, Badge, Button, Card, InitialsAvatar, Input } from '../components/ui';
-import { getTranslations, tFmt, useT } from '../i18n/translations';
+import { tFmt, useT } from '../i18n/translations';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
 import { formatActionLabel, formatNairobiDateTime } from '../lib/formatters';
-import { updatePreferredLocale } from '../lib/localeSync';
 import { executeOfflineAwareMutation } from '../lib/syncEngine';
 import { useAuthStore } from '../stores/authStore';
 import {
@@ -26,7 +25,6 @@ import {
   FarmInvitationItem,
   FarmMemberItem,
   FarmMembership,
-  LocaleCode,
   UserProfile,
 } from '../types/api';
 
@@ -215,35 +213,6 @@ export function SettingsPage() {
       });
     },
   });
-
-  // Language preference sync to PATCH /auth/me
-  const [isUpdatingLocale, setIsUpdatingLocale] = useState(false);
-  const [localeFeedback, setLocaleFeedback] = useState<{
-    tone: 'success' | 'info' | 'error';
-    msg: string;
-  } | null>(null);
-
-  async function handleLocaleChange(nextLocale: LocaleCode) {
-    if (nextLocale === locale && !localeFeedback) return;
-    setLocaleFeedback(null);
-    setIsUpdatingLocale(true);
-    try {
-      const result = await updatePreferredLocale(nextLocale);
-      const nextT = getTranslations(nextLocale);
-      if (result.synced) {
-        setLocaleFeedback({ tone: 'success', msg: nextT.settings.localeSaved });
-      } else if (result.queuedOffline) {
-        setLocaleFeedback({ tone: 'info', msg: nextT.settings.localeSavedOffline });
-      } else if (result.error) {
-        setLocaleFeedback({
-          tone: 'error',
-          msg: `${nextT.settings.localeSaveError} (${result.error})`,
-        });
-      }
-    } finally {
-      setIsUpdatingLocale(false);
-    }
-  }
 
   // Team & Invitations Queries
   const membersQuery = useQuery({
@@ -955,39 +924,6 @@ export function SettingsPage() {
                   {t.settings.saveProfileBtn}
                 </Button>
               </form>
-            </div>
-
-            <div className="mt-5 pt-4 border-t border-slate-100 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-bold text-slate-900">{t.settings.languageTitle}</p>
-                  <p className="text-xs text-slate-500">{t.settings.languageSubtitle}</p>
-                </div>
-                <div className="flex gap-2">
-                  <Button
-                    type="button"
-                    size="md"
-                    disabled={isUpdatingLocale}
-                    variant={locale === 'en' ? 'primary' : 'outline'}
-                    onClick={() => void handleLocaleChange('en')}
-                  >
-                    English
-                  </Button>
-                  <Button
-                    type="button"
-                    size="md"
-                    disabled={isUpdatingLocale}
-                    variant={locale === 'sw' ? 'primary' : 'outline'}
-                    onClick={() => void handleLocaleChange('sw')}
-                  >
-                    Kiswahili
-                  </Button>
-                </div>
-              </div>
-
-              {localeFeedback && (
-                <AlertBanner tone={localeFeedback.tone} message={localeFeedback.msg} />
-              )}
             </div>
           </Card>
 
