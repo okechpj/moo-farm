@@ -70,6 +70,8 @@ import {
 } from '../health/health.service';
 import { correctMilkSchema, createMilkSchema } from '../milk/milk.schema';
 import { correctMilkRecord, createMilkRecord, listMilkRecords } from '../milk/milk.service';
+import { completeTaskSchema, createTaskSchema, updateTaskSchema } from '../tasks/tasks.schema';
+import { completeTask, createTask, listTasks, updateTask } from '../tasks/tasks.service';
 import { createPaymentSchema, voidPaymentSchema } from '../payments/payments.schema';
 import { listPayments, recordPayment, voidPayment } from '../payments/payments.service';
 import { SyncEntityType, SyncMutationItemInput } from './sync.schema';
@@ -381,6 +383,26 @@ async function getCurrentEntityVersion(
           }
         : { exists: false, version: 0 };
     }
+    case 'FarmTask': {
+      const row = await prisma.farmTask.findFirst({
+        where: { id: entityId, farmId },
+        select: { id: true, title: true, status: true, priority: true, dueDate: true, version: true },
+      });
+      return row
+        ? {
+            exists: true,
+            version: row.version,
+            serverSummary: {
+              id: row.id,
+              title: row.title,
+              status: row.status,
+              priority: row.priority,
+              dueDate: row.dueDate ? formatDateOnly(row.dueDate) : null,
+              version: row.version,
+            },
+          }
+        : { exists: false, version: 0 };
+    }
   }
 }
 
@@ -638,6 +660,24 @@ async function executeDomainMutation(
         req,
       );
       return { entity: record, serverVersion: record.version };
+    }
+  }
+
+  if (entityType === 'FarmTask') {
+    if (operation === SyncOperationType.CREATE) {
+      const parsed = createTaskSchema.parse({ body: { ...payload, id: entityId } }).body;
+      const task = await createTask(farmId, userId, parsed, req);
+      return { entity: task, serverVersion: task.version };
+    }
+    if (operation === SyncOperationType.UPDATE) {
+      const parsed = updateTaskSchema.parse({ body: payload }).body;
+      const task = await updateTask(farmId, entityId, userId, parsed, req);
+      return { entity: task, serverVersion: task.version };
+    }
+    if (operation === SyncOperationType.ARCHIVE) {
+      const parsed = completeTaskSchema.parse({ body: payload }).body;
+      const task = await completeTask(farmId, entityId, userId, parsed.completed, req);
+      return { entity: task, serverVersion: task.version };
     }
   }
 
@@ -917,6 +957,7 @@ export async function pullFarmSyncSnapshot(params: {
   const canViewHealth = permissions.has('health.view');
   const canViewFeed = permissions.has('feed.view');
   const canViewBreeding = permissions.has('breeding.view');
+  const canViewTasks = permissions.has('tasks.view');
 
   const [
     animals,
@@ -932,6 +973,7 @@ export async function pullFarmSyncSnapshot(params: {
     feedItems,
     feedingLogs,
     breedingRecords,
+    tasks,
   ] = await Promise.all([
     canViewAnimals
       ? listAnimals(farmId, {
@@ -959,6 +1001,7 @@ export async function pullFarmSyncSnapshot(params: {
     canViewBreeding
       ? listBreedingRecords(farmId, { limit, includeFinancials: canViewExpenses })
       : Promise.resolve([]),
+    canViewTasks ? listTasks(farmId, { limit }) : Promise.resolve([]),
   ]);
 
   return {
@@ -979,6 +1022,7 @@ export async function pullFarmSyncSnapshot(params: {
       feedItems: filterRecordsSince(feedItems, sinceDate),
       feedingLogs: filterRecordsSince(feedingLogs, sinceDate),
       breedingRecords: filterRecordsSince(breedingRecords, sinceDate),
+      tasks: filterRecordsSince(tasks, sinceDate),
     },
   };
 }

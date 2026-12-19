@@ -188,6 +188,30 @@ enum BreedingStatus {
   FAILED
 }
 
+enum FarmTaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum FarmTaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum FarmTaskCategory {
+  MILKING
+  FEEDING
+  HEALTH
+  BREEDING
+  DELIVERY
+  MAINTENANCE
+  OTHER
+}
+
 model User {
   id              String      @id @default(uuid()) @db.Uuid
   phone           String      @unique @db.VarChar(20)
@@ -228,6 +252,9 @@ model User {
   recordedFeedLogs      FeedingLog[]     @relation("FeedingLogRecorder")
   recordedStockMoves    FeedStockMovement[] @relation("StockMovementRecorder")
   recordedBreeding      BreedingRecord[] @relation("BreedingRecorder")
+  assignedTasks         FarmTask[]       @relation("TaskAssignee")
+  createdTasks          FarmTask[]       @relation("TaskCreator")
+  completedTasks        FarmTask[]       @relation("TaskCompleter")
 
   @@index([phone])
   @@index([email])
@@ -286,6 +313,7 @@ model Farm {
   feedStockMovements FeedStockMovement[]
   feedingLogs        FeedingLog[]
   breedingRecords    BreedingRecord[]
+  farmTasks          FarmTask[]
 
   @@index([createdById])
   @@index([archivedAt])
@@ -423,6 +451,7 @@ model Animal {
   healthTreatments HealthTreatment[]
   feedingLogs      FeedingLog[]
   breedingRecords  BreedingRecord[]
+  farmTasks        FarmTask[]
 
   @@unique([farmId, tagNumber])
   @@index([farmId, status, archivedAt])
@@ -862,4 +891,34 @@ model BreedingRecord {
   @@index([farmId, animalId, eventDate(sort: Desc)])
   @@index([farmId, expectedCalvingDate])
   @@map("breeding_records")
+}
+
+model FarmTask {
+  id            String           @id @default(uuid()) @db.Uuid
+  farmId        String           @map("farm_id") @db.Uuid
+  title         String           @db.VarChar(140)
+  description   String?          @db.VarChar(500)
+  category      FarmTaskCategory @default(OTHER)
+  priority      FarmTaskPriority @default(MEDIUM)
+  status        FarmTaskStatus   @default(PENDING)
+  dueDate       DateTime?        @map("due_date") @db.Date
+  reminderAt    DateTime?        @map("reminder_at") @db.Timestamptz
+  animalId      String?          @map("animal_id") @db.Uuid
+  assignedToId  String?          @map("assigned_to_id") @db.Uuid
+  createdById   String           @map("created_by_id") @db.Uuid
+  completedById String?          @map("completed_by_id") @db.Uuid
+  completedAt   DateTime?        @map("completed_at") @db.Timestamptz
+  version       Int              @default(1)
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+
+  farm        Farm    @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  animal      Animal? @relation(fields: [animalId], references: [id], onDelete: SetNull)
+  assignedTo  User?   @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdBy   User    @relation("TaskCreator", fields: [createdById], references: [id])
+  completedBy User?   @relation("TaskCompleter", fields: [completedById], references: [id], onDelete: SetNull)
+
+  @@index([farmId, status, dueDate])
+  @@index([farmId, assignedToId, status])
+  @@map("farm_tasks")
 }

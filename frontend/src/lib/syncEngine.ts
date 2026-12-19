@@ -168,6 +168,8 @@ function invalidateFarmQueries(queryClient: QueryClient, farmId: string): void {
     ['feed-movements', farmId],
     ['breeding-summary', farmId],
     ['breeding-records', farmId],
+    ['tasks-summary', farmId],
+    ['tasks-list', farmId],
     ['sync-history', farmId],
   ];
   for (const key of keys) {

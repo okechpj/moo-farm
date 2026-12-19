@@ -22,6 +22,7 @@ import { MilkPage } from './pages/MilkPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { TasksPage } from './pages/TasksPage';
 import { useAuthStore } from './stores/authStore';
 import { useSyncStore } from './stores/syncStore';
 
@@ -176,6 +177,7 @@ export function App() {
             <Route path="/customers/:customerId" element={<CustomerDetailPage />} />
             <Route path="/health" element={<HealthPage />} />
             <Route path="/breeding" element={<BreedingPage />} />
+            <Route path="/tasks" element={<TasksPage />} />
             <Route path="/expenses" element={<ExpensesPage />} />
             <Route path="/feed" element={<FeedPage />} />
             <Route path="/reports" element={<ReportsPage />} />

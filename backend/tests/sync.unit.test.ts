@@ -54,6 +54,10 @@ describe('Offline Sync Rules & Validation (Unit)', () => {
 
     expect(getRequiredSyncPermission('BreedingRecord', SyncOperationType.CREATE)).toBe('breeding.manage');
     expect(getRequiredSyncPermission('BreedingRecord', SyncOperationType.UPDATE)).toBe('breeding.manage');
+
+    expect(getRequiredSyncPermission('FarmTask', SyncOperationType.CREATE)).toBe('tasks.manage');
+    expect(getRequiredSyncPermission('FarmTask', SyncOperationType.UPDATE)).toBe('tasks.manage');
+    expect(getRequiredSyncPermission('FarmTask', SyncOperationType.ARCHIVE)).toBe('tasks.complete');
   });
 
   it('detects optimistic concurrency version conflicts accurately', () => {

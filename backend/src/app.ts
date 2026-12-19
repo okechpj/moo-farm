@@ -19,6 +19,7 @@ import { milkRouter } from './modules/milk/milk.routes';
 import { paymentsRouter } from './modules/payments/payments.routes';
 import { reportsRouter } from './modules/reports/reports.routes';
 import { syncRouter } from './modules/sync/sync.routes';
+import { tasksRouter } from './modules/tasks/tasks.routes';
 import { farmMembersRouter } from './modules/users/users.routes';
 import { Errors } from './utils/errors';
 import { sendSuccess } from './utils/response';
@@ -69,6 +70,7 @@ export function createApp() {
   app.use('/api/v1/farms/:farmId/deliveries', deliveriesRouter);
   app.use('/api/v1/farms/:farmId/payments', paymentsRouter);
   app.use('/api/v1/farms/:farmId/reports', reportsRouter);
+  app.use('/api/v1/farms/:farmId/tasks', tasksRouter);
   app.use('/api/v1/farms/:farmId/sync', syncRouter);
 
   app.use((_req, _res, next) => {

@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   BarChart3,
+  CheckSquare,
   Clock,
   Droplets,
   Heart,
@@ -68,6 +69,7 @@ export function AppShell() {
     { key: 'customers', to: '/customers', label: t.nav.customers, icon: Users, permission: 'customers.view', mobilePrimary: true, phaseReady: true },
     { key: 'health', to: '/health', label: t.nav.health, icon: HeartPulse, permission: 'health.view', mobilePrimary: true, phaseReady: true },
     { key: 'breeding', to: '/breeding', label: t.nav.breeding, icon: Heart, permission: 'breeding.view', phaseReady: true },
+    { key: 'tasks', to: '/tasks', label: t.nav.tasks, icon: CheckSquare, permission: 'tasks.view', phaseReady: true },
     { key: 'expenses', to: '/expenses', label: t.nav.expenses, icon: Wallet, permission: 'expenses.view', phaseReady: true },
     { key: 'feed', to: '/feed', label: t.nav.feed, icon: Wheat, permission: 'feed.view', phaseReady: true },
     { key: 'reports', to: '/reports', label: t.nav.reports, icon: BarChart3, permission: 'reports.view', phaseReady: true },

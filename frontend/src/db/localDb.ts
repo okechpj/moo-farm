@@ -4,6 +4,7 @@ import {
   BreedingRecordItem,
   CustomerItem,
   FarmExpenseItem,
+  FarmTaskItem,
   FeedItem,
   FeedingLogItem,
   HealthCheckInItem,
@@ -72,6 +73,7 @@ class MooFarmLocalDb extends Dexie {
   feedItems!: Table<FeedItem, string>;
   feedingLogs!: Table<FeedingLogItem, string>;
   breedingRecords!: Table<BreedingRecordItem, string>;
+  tasks!: Table<FarmTaskItem, string>;
 
   constructor() {
     super('moo-farm-local-v1');
@@ -124,6 +126,25 @@ class MooFarmLocalDb extends Dexie {
       feedingLogs: 'id, farmId, feedItemId, animalId, feedingDate',
       breedingRecords: 'id, farmId, animalId, eventDate, expectedCalvingDate',
     });
+    this.version(5).stores({
+      syncOutbox: 'clientMutationId, farmId, entityType, entityId, status, createdAt',
+      meta: 'key',
+      queryCache: 'cacheKey, farmId, updatedAt',
+      animals: 'id, farmId, status, archivedAt',
+      milkRecords: 'id, farmId, animalId, recordDate',
+      customers: 'id, farmId, status',
+      deliveries: 'id, farmId, customerId, deliveryDate',
+      payments: 'id, farmId, customerId, paymentDate',
+      healthCheckIns: 'id, farmId, animalId, checkInDate',
+      vaccinations: 'id, farmId, animalId, administeredDate',
+      treatments: 'id, farmId, animalId, treatmentDate',
+      expenses: 'id, farmId, expenseDate, category',
+      otherIncomes: 'id, farmId, incomeDate, category',
+      feedItems: 'id, farmId, category',
+      feedingLogs: 'id, farmId, feedItemId, animalId, feedingDate',
+      breedingRecords: 'id, farmId, animalId, eventDate, expectedCalvingDate',
+      tasks: 'id, farmId, status, assignedToId, dueDate',
+    });
   }
 }
 
@@ -147,6 +168,7 @@ const memEntities = {
   feedItems: new Map<string, FeedItem>(),
   feedingLogs: new Map<string, FeedingLogItem>(),
   breedingRecords: new Map<string, BreedingRecordItem>(),
+  tasks: new Map<string, FarmTaskItem>(),
 };
 
 function hasIndexedDb(): boolean {
@@ -292,6 +314,7 @@ export async function upsertPulledEntities(
   for (const fi of changes.feedItems ?? []) memEntities.feedItems.set(fi.id, fi);
   for (const fl of changes.feedingLogs ?? []) memEntities.feedingLogs.set(fl.id, fl);
   for (const br of changes.breedingRecords ?? []) memEntities.breedingRecords.set(br.id, br);
+  for (const tk of changes.tasks ?? []) memEntities.tasks.set(tk.id, tk);
 
   if (!hasIndexedDb()) return;
   try {
@@ -311,6 +334,7 @@ export async function upsertPulledEntities(
         localDb.feedItems,
         localDb.feedingLogs,
         localDb.breedingRecords,
+        localDb.tasks,
       ],
       async () => {
         if (changes.animals.length > 0) await localDb.animals.bulkPut(changes.animals);
@@ -327,6 +351,7 @@ export async function upsertPulledEntities(
         if (changes.feedingLogs?.length) await localDb.feedingLogs.bulkPut(changes.feedingLogs);
         if (changes.breedingRecords?.length)
           await localDb.breedingRecords.bulkPut(changes.breedingRecords);
+        if (changes.tasks?.length) await localDb.tasks.bulkPut(changes.tasks);
       },
     );
   } catch {
@@ -349,6 +374,7 @@ export async function clearOfflineCachesOnLogout(): Promise<void> {
   memEntities.feedItems.clear();
   memEntities.feedingLogs.clear();
   memEntities.breedingRecords.clear();
+  memEntities.tasks.clear();
   memMeta.delete('offline_session');
 
   if (!hasIndexedDb()) return;
@@ -371,6 +397,7 @@ export async function clearOfflineCachesOnLogout(): Promise<void> {
         localDb.feedItems,
         localDb.feedingLogs,
         localDb.breedingRecords,
+        localDb.tasks,
       ],
       async () => {
         await localDb.queryCache.clear();
@@ -388,6 +415,7 @@ export async function clearOfflineCachesOnLogout(): Promise<void> {
         await localDb.feedItems.clear();
         await localDb.feedingLogs.clear();
         await localDb.breedingRecords.clear();
+        await localDb.tasks.clear();
       },
     );
   } catch {
@@ -412,6 +440,7 @@ export async function resetAllOfflineStorageForTests(): Promise<void> {
   memEntities.feedItems.clear();
   memEntities.feedingLogs.clear();
   memEntities.breedingRecords.clear();
+  memEntities.tasks.clear();
 
   if (!hasIndexedDb()) return;
   try {
@@ -434,6 +463,7 @@ export async function resetAllOfflineStorageForTests(): Promise<void> {
         localDb.feedItems,
         localDb.feedingLogs,
         localDb.breedingRecords,
+        localDb.tasks,
       ],
       async () => {
         await localDb.syncOutbox.clear();
@@ -452,6 +482,7 @@ export async function resetAllOfflineStorageForTests(): Promise<void> {
         await localDb.feedItems.clear();
         await localDb.feedingLogs.clear();
         await localDb.breedingRecords.clear();
+        await localDb.tasks.clear();
       },
     );
   } catch {

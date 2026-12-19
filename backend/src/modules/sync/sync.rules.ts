@@ -74,6 +74,14 @@ export function getRequiredSyncPermission(
         return 'breeding.manage';
       }
       return null;
+    case 'FarmTask':
+      if (operation === SyncOperationType.CREATE || operation === SyncOperationType.UPDATE) {
+        return 'tasks.manage';
+      }
+      if (operation === SyncOperationType.ARCHIVE) {
+        return 'tasks.complete';
+      }
+      return null;
     default:
       return null;
   }

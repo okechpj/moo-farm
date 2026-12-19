@@ -485,7 +485,8 @@ export type SyncEntityType =
   | 'FeedAdjustment'
   | 'FeedingLog'
   | 'Farm'
-  | 'BreedingRecord';
+  | 'BreedingRecord'
+  | 'FarmTask';
 
 export type SyncOperationType = 'CREATE' | 'UPDATE' | 'ARCHIVE';
 export type ServerSyncStatus = 'APPLIED' | 'CONFLICT' | 'REJECTED';
@@ -541,6 +542,7 @@ export interface SyncPullResponse {
     feedItems?: FeedItem[];
     feedingLogs?: FeedingLogItem[];
     breedingRecords?: BreedingRecordItem[];
+    tasks?: FarmTaskItem[];
   };
 }
 
@@ -974,5 +976,56 @@ export interface BreedingSummaryData {
     lastHeatDate: string;
     nextExpectedHeatDate: string;
     daysUntilHeat: number;
+  }[];
+}
+
+export type FarmTaskPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
+export type FarmTaskStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+export type FarmTaskCategory =
+  | 'MILKING'
+  | 'FEEDING'
+  | 'HEALTH'
+  | 'BREEDING'
+  | 'DELIVERY'
+  | 'MAINTENANCE'
+  | 'OTHER';
+export type TaskDueStatus = 'OVERDUE' | 'DUE_TODAY' | 'UPCOMING' | 'NONE';
+
+export interface FarmTaskItem {
+  id: string;
+  farmId: string;
+  title: string;
+  description: string | null;
+  category: FarmTaskCategory;
+  priority: FarmTaskPriority;
+  status: FarmTaskStatus;
+  dueDate: string | null;
+  dueStatus: TaskDueStatus;
+  reminderAt: string | null;
+  animalId: string | null;
+  animal: { id: string; name: string; tagNumber: string } | null;
+  assignedToId: string | null;
+  assignedTo: { id: string; fullName: string } | null;
+  createdBy: { id: string; fullName: string };
+  completedBy: { id: string; fullName: string } | null;
+  completedAt: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  _pendingSync?: boolean;
+}
+
+export interface TasksSummaryData {
+  nairobiDate: string;
+  pendingCount: number;
+  overdueCount: number;
+  dueTodayCount: number;
+  assignedToMeCount: number;
+  completedLast7DaysCount: number;
+  reminders: FarmTaskItem[];
+  assignees: {
+    userId: string;
+    fullName: string;
+    roleCode: RoleCode;
   }[];
 }
