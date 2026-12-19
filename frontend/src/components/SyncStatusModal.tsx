@@ -1,5 +1,5 @@
-import { useContext, useState } from 'react';
-import { QueryClientContext, useQuery } from '@tanstack/react-query';
+import { useContext, useEffect, useState } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -39,14 +39,29 @@ export function SyncStatusModal() {
   const drawerOpen = useSyncStore((s) => s.drawerOpen);
   const setDrawerOpen = useSyncStore((s) => s.setDrawerOpen);
 
-  const historyQuery = useQuery({
-    queryKey: ['sync-history', activeFarmId],
-    queryFn: () =>
-      apiRequest<{ operations: SyncHistoryItem[] }>(
-        `/farms/${activeFarmId}/sync/history?limit=25`,
-      ),
-    enabled: drawerOpen && Boolean(activeFarmId) && activeTab === 'history',
-  });
+  const [historyOps, setHistoryOps] = useState<SyncHistoryItem[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState(false);
+
+  useEffect(() => {
+    if (!drawerOpen || !activeFarmId || activeTab !== 'history') return;
+    let cancelled = false;
+    setHistoryLoading(true);
+    setHistoryError(false);
+    apiRequest<{ operations: SyncHistoryItem[] }>(`/farms/${activeFarmId}/sync/history?limit=25`)
+      .then((res) => {
+        if (!cancelled) setHistoryOps(res.operations ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setHistoryError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [drawerOpen, activeFarmId, activeTab, lastSyncedAt]);
 
   if (!drawerOpen) return null;
 
@@ -226,18 +241,18 @@ export function SyncStatusModal() {
               })}
             </div>
           )
-        ) : historyQuery.isLoading ? (
+        ) : historyLoading ? (
           <div className="py-8 text-center text-sm text-slate-500">{t.sync.historyLoading}</div>
-        ) : historyQuery.isError ? (
+        ) : historyError ? (
           <AlertBanner tone="error" message={t.sync.historyError} />
-        ) : (historyQuery.data?.operations ?? []).length === 0 ? (
+        ) : historyOps.length === 0 ? (
           <div className="py-8 text-center space-y-2">
             <History className="mx-auto h-10 w-10 text-slate-400" />
             <p className="text-sm font-semibold text-slate-700">{t.sync.historyEmpty}</p>
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {(historyQuery.data?.operations ?? []).map((op) => {
+            {historyOps.map((op) => {
               const conflictMsg =
                 op.conflictDetails && typeof op.conflictDetails.message === 'string'
                   ? op.conflictDetails.message
