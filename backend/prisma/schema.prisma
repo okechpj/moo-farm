@@ -159,6 +159,35 @@ enum FeedStockMovementType {
   ADJUSTMENT
 }
 
+enum BreedingEventType {
+  HEAT
+  INSEMINATION
+  PREGNANCY_CHECK
+  CALVING
+  ABORTION
+  DRY_OFF
+}
+
+enum InseminationMethod {
+  AI
+  NATURAL_BULL
+}
+
+enum PregnancyCheckResult {
+  POSITIVE
+  NEGATIVE
+  INCONCLUSIVE
+}
+
+enum BreedingStatus {
+  OPEN
+  HEAT_OBSERVED
+  INSEMINATED
+  PREGNANT
+  CALVED
+  FAILED
+}
+
 model User {
   id              String      @id @default(uuid()) @db.Uuid
   phone           String      @unique @db.VarChar(20)
@@ -198,6 +227,7 @@ model User {
   voidedOtherIncome     OtherIncome[]    @relation("OtherIncomeVoider")
   recordedFeedLogs      FeedingLog[]     @relation("FeedingLogRecorder")
   recordedStockMoves    FeedStockMovement[] @relation("StockMovementRecorder")
+  recordedBreeding      BreedingRecord[] @relation("BreedingRecorder")
 
   @@index([phone])
   @@index([email])
@@ -255,6 +285,7 @@ model Farm {
   feedItems          FeedItem[]
   feedStockMovements FeedStockMovement[]
   feedingLogs        FeedingLog[]
+  breedingRecords    BreedingRecord[]
 
   @@index([createdById])
   @@index([archivedAt])
@@ -391,6 +422,7 @@ model Animal {
   vaccinations     Vaccination[]
   healthTreatments HealthTreatment[]
   feedingLogs      FeedingLog[]
+  breedingRecords  BreedingRecord[]
 
   @@unique([farmId, tagNumber])
   @@index([farmId, status, archivedAt])
@@ -795,4 +827,39 @@ model FeedingLog {
   @@index([farmId, feedItemId, feedingDate(sort: Desc)])
   @@index([farmId, animalId, feedingDate(sort: Desc)])
   @@map("feeding_logs")
+}
+
+model BreedingRecord {
+  id                  String                @id @default(uuid()) @db.Uuid
+  farmId              String                @map("farm_id") @db.Uuid
+  animalId            String                @map("animal_id") @db.Uuid
+  eventType           BreedingEventType     @map("event_type")
+  eventDate           DateTime              @map("event_date") @db.Date
+  breedingStatus      BreedingStatus        @default(OPEN) @map("breeding_status")
+  inseminationMethod  InseminationMethod?   @map("insemination_method")
+  sireName            String?               @map("sire_name") @db.VarChar(120)
+  sireBreed           String?               @map("sire_breed") @db.VarChar(80)
+  aiBatchCode         String?               @map("ai_batch_code") @db.VarChar(80)
+  technicianName      String?               @map("technician_name") @db.VarChar(120)
+  pregnancyResult     PregnancyCheckResult? @map("pregnancy_result")
+  expectedCalvingDate DateTime?             @map("expected_calving_date") @db.Date
+  actualCalvingDate   DateTime?             @map("actual_calving_date") @db.Date
+  calfSex             String?               @map("calf_sex") @db.VarChar(20)
+  calfTagNumber       String?               @map("calf_tag_number") @db.VarChar(50)
+  calfName            String?               @map("calf_name") @db.VarChar(100)
+  costKes             Decimal?              @map("cost_kes") @db.Decimal(12, 2)
+  notes               String?               @db.VarChar(500)
+  recordedById        String                @map("recorded_by_id") @db.Uuid
+  version             Int                   @default(1)
+  createdAt           DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime              @updatedAt @map("updated_at") @db.Timestamptz
+
+  farm       Farm   @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  animal     Animal @relation(fields: [animalId], references: [id], onDelete: Cascade)
+  recordedBy User   @relation("BreedingRecorder", fields: [recordedById], references: [id])
+
+  @@index([farmId, eventDate(sort: Desc)])
+  @@index([farmId, animalId, eventDate(sort: Desc)])
+  @@index([farmId, expectedCalvingDate])
+  @@map("breeding_records")
 }

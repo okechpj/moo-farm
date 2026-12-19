@@ -69,6 +69,11 @@ export function getRequiredSyncPermission(
         return 'farm.manage';
       }
       return null;
+    case 'BreedingRecord':
+      if (operation === SyncOperationType.CREATE || operation === SyncOperationType.UPDATE) {
+        return 'breeding.manage';
+      }
+      return null;
     default:
       return null;
   }

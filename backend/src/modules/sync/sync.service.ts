@@ -7,6 +7,15 @@ import { AppError } from '../../utils/errors';
 import { formatDateOnly, toNumberOrNull } from './sync.helpers';
 import { createAnimalSchema, updateAnimalSchema } from '../animals/animals.schema';
 import { archiveAnimal, createAnimal, listAnimals, updateAnimal } from '../animals/animals.service';
+import {
+  createBreedingRecordSchema,
+  updateBreedingRecordSchema,
+} from '../breeding/breeding.schema';
+import {
+  createBreedingRecord,
+  listBreedingRecords,
+  updateBreedingRecord,
+} from '../breeding/breeding.service';
 import { createCustomerSchema, updateCustomerSchema } from '../customers/customers.schema';
 import { createCustomer, listCustomers, updateCustomer } from '../customers/customers.service';
 import { createDeliverySchema, updateDeliverySchema } from '../deliveries/deliveries.schema';
@@ -343,6 +352,35 @@ async function getCurrentEntityVersion(
           }
         : { exists: false, version: 0 };
     }
+    case 'BreedingRecord': {
+      const row = await prisma.breedingRecord.findFirst({
+        where: { id: entityId, farmId },
+        select: {
+          id: true,
+          eventType: true,
+          eventDate: true,
+          breedingStatus: true,
+          expectedCalvingDate: true,
+          version: true,
+        },
+      });
+      return row
+        ? {
+            exists: true,
+            version: row.version,
+            serverSummary: {
+              id: row.id,
+              eventType: row.eventType,
+              eventDate: formatDateOnly(row.eventDate),
+              breedingStatus: row.breedingStatus,
+              expectedCalvingDate: row.expectedCalvingDate
+                ? formatDateOnly(row.expectedCalvingDate)
+                : null,
+              version: row.version,
+            },
+          }
+        : { exists: false, version: 0 };
+    }
   }
 }
 
@@ -580,6 +618,26 @@ async function executeDomainMutation(
     if (operation === SyncOperationType.ARCHIVE) {
       const res = await archiveFarm(farmId, userId, req);
       return { entity: res };
+    }
+  }
+
+  if (entityType === 'BreedingRecord') {
+    if (operation === SyncOperationType.CREATE) {
+      const parsed = createBreedingRecordSchema.parse({ body: { ...payload, id: entityId } }).body;
+      const record = await createBreedingRecord(farmId, userId, parsed, includeFinancials, req);
+      return { entity: record, serverVersion: record.version };
+    }
+    if (operation === SyncOperationType.UPDATE) {
+      const parsed = updateBreedingRecordSchema.parse({ body: payload }).body;
+      const record = await updateBreedingRecord(
+        farmId,
+        entityId,
+        userId,
+        parsed,
+        includeFinancials,
+        req,
+      );
+      return { entity: record, serverVersion: record.version };
     }
   }
 
@@ -858,6 +916,7 @@ export async function pullFarmSyncSnapshot(params: {
   const canViewPayments = permissions.has('payments.view');
   const canViewHealth = permissions.has('health.view');
   const canViewFeed = permissions.has('feed.view');
+  const canViewBreeding = permissions.has('breeding.view');
 
   const [
     animals,
@@ -872,6 +931,7 @@ export async function pullFarmSyncSnapshot(params: {
     otherIncomes,
     feedItems,
     feedingLogs,
+    breedingRecords,
   ] = await Promise.all([
     canViewAnimals
       ? listAnimals(farmId, {
@@ -896,6 +956,9 @@ export async function pullFarmSyncSnapshot(params: {
       : Promise.resolve([]),
     canViewFeed ? listFeedItems(farmId, canViewExpenses) : Promise.resolve([]),
     canViewFeed ? listFeedingLogs(farmId, { limit }) : Promise.resolve([]),
+    canViewBreeding
+      ? listBreedingRecords(farmId, { limit, includeFinancials: canViewExpenses })
+      : Promise.resolve([]),
   ]);
 
   return {
@@ -915,6 +978,7 @@ export async function pullFarmSyncSnapshot(params: {
       otherIncomes: filterRecordsSince(otherIncomes, sinceDate),
       feedItems: filterRecordsSince(feedItems, sinceDate),
       feedingLogs: filterRecordsSince(feedingLogs, sinceDate),
+      breedingRecords: filterRecordsSince(breedingRecords, sinceDate),
     },
   };
 }

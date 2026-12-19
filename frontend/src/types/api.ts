@@ -484,7 +484,8 @@ export type SyncEntityType =
   | 'FeedRestock'
   | 'FeedAdjustment'
   | 'FeedingLog'
-  | 'Farm';
+  | 'Farm'
+  | 'BreedingRecord';
 
 export type SyncOperationType = 'CREATE' | 'UPDATE' | 'ARCHIVE';
 export type ServerSyncStatus = 'APPLIED' | 'CONFLICT' | 'REJECTED';
@@ -539,6 +540,7 @@ export interface SyncPullResponse {
     otherIncomes?: OtherIncomeItem[];
     feedItems?: FeedItem[];
     feedingLogs?: FeedingLogItem[];
+    breedingRecords?: BreedingRecordItem[];
   };
 }
 
@@ -898,3 +900,79 @@ export type AnyReportData =
   | CustomersReportData
   | FinancesReportData
   | HealthFeedReportData;
+
+export type BreedingEventType =
+  | 'HEAT'
+  | 'INSEMINATION'
+  | 'PREGNANCY_CHECK'
+  | 'CALVING'
+  | 'ABORTION'
+  | 'DRY_OFF';
+
+export type InseminationMethod = 'AI' | 'NATURAL_BULL';
+export type PregnancyCheckResult = 'POSITIVE' | 'NEGATIVE' | 'INCONCLUSIVE';
+export type BreedingStatus =
+  | 'OPEN'
+  | 'HEAT_OBSERVED'
+  | 'INSEMINATED'
+  | 'PREGNANT'
+  | 'CALVED'
+  | 'FAILED';
+
+export interface BreedingRecordItem {
+  id: string;
+  farmId: string;
+  animalId: string;
+  animalName: string;
+  animalTag: string;
+  animalStatus: AnimalStatus;
+  eventType: BreedingEventType;
+  eventDate: string;
+  breedingStatus: BreedingStatus;
+  inseminationMethod: InseminationMethod | null;
+  sireName: string | null;
+  sireBreed: string | null;
+  aiBatchCode: string | null;
+  technicianName: string | null;
+  pregnancyResult: PregnancyCheckResult | null;
+  expectedCalvingDate: string | null;
+  actualCalvingDate: string | null;
+  daysUntilCalving: number | null;
+  calvingAlertLevel: 'OVERDUE' | 'DUE_SOON' | 'UPCOMING' | 'NONE';
+  calfSex: string | null;
+  calfTagNumber: string | null;
+  calfName: string | null;
+  costKes: number | null;
+  notes: string | null;
+  recordedBy: { id: string; fullName: string };
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  _pendingSync?: boolean;
+}
+
+export interface BreedingSummaryData {
+  nairobiDate: string;
+  pregnantCowsCount: number;
+  dueWithin30DaysCount: number;
+  overdueCalvingCount: number;
+  recentEventsCount: number;
+  calvingReminders: {
+    recordId: string;
+    animalId: string;
+    animalName: string;
+    animalTag: string;
+    expectedCalvingDate: string;
+    daysUntilCalving: number;
+    calvingAlertLevel: 'OVERDUE' | 'DUE_SOON' | 'UPCOMING';
+  }[];
+  heatReminders: {
+    recordId: string;
+    animalId: string;
+    animalName: string;
+    animalTag: string;
+    lastHeatDate: string;
+    nextExpectedHeatDate: string;
+    daysUntilHeat: number;
+  }[];
+}

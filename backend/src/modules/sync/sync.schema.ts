@@ -17,6 +17,7 @@ export const SYNC_ENTITY_TYPES = [
   'FeedAdjustment',
   'FeedingLog',
   'Farm',
+  'BreedingRecord',
 ] as const;
 
 export type SyncEntityType = (typeof SYNC_ENTITY_TYPES)[number];

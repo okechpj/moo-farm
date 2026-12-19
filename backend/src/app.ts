@@ -8,6 +8,7 @@ import { errorHandler } from './middleware/errorHandler';
 import { apiRateLimiter } from './middleware/rateLimiter';
 import { animalsRouter } from './modules/animals/animals.routes';
 import { authRouter } from './modules/auth/auth.routes';
+import { breedingRouter } from './modules/breeding/breeding.routes';
 import { customersRouter } from './modules/customers/customers.routes';
 import { deliveriesRouter } from './modules/deliveries/deliveries.routes';
 import { farmsRouter } from './modules/farms/farms.routes';
@@ -61,6 +62,7 @@ export function createApp() {
   app.use('/api/v1/farms/:farmId/animals', animalsRouter);
   app.use('/api/v1/farms/:farmId/milk', milkRouter);
   app.use('/api/v1/farms/:farmId/health', healthRouter);
+  app.use('/api/v1/farms/:farmId/breeding', breedingRouter);
   app.use('/api/v1/farms/:farmId/finances', financesRouter);
   app.use('/api/v1/farms/:farmId/feed', feedRouter);
   app.use('/api/v1/farms/:farmId/customers', customersRouter);
