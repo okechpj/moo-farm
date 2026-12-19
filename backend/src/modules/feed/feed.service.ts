@@ -306,6 +306,7 @@ export async function createFeedItem(
   farmId: string,
   actorUserId: string,
   input: {
+    id?: string;
     name: string;
     category: FeedCategory;
     unit: FeedUnit;
@@ -333,6 +334,7 @@ export async function createFeedItem(
   const created = await prisma.$transaction(async (tx) => {
     const item = await tx.feedItem.create({
       data: {
+        ...(input.id ? { id: input.id } : {}),
         farmId,
         name: trimmedName,
         category: input.category,
@@ -676,6 +678,7 @@ export async function recordFeedingLog(
   farmId: string,
   actorUserId: string,
   input: {
+    id?: string;
     feedItemId: string;
     animalId?: string | null;
     feedingDate?: string | null;
@@ -714,6 +717,7 @@ export async function recordFeedingLog(
   const created = await prisma.$transaction(async (tx) => {
     const log = await tx.feedingLog.create({
       data: {
+        ...(input.id ? { id: input.id } : {}),
         farmId,
         feedItemId: feedItem.id,
         animalId: resolvedAnimalId,

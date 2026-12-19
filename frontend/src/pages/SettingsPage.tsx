@@ -18,6 +18,7 @@ import { getTranslations, tFmt, useT } from '../i18n/translations';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
 import { formatActionLabel, formatNairobiDateTime } from '../lib/formatters';
 import { updatePreferredLocale } from '../lib/localeSync';
+import { executeOfflineAwareMutation } from '../lib/syncEngine';
 import { useAuthStore } from '../stores/authStore';
 import {
   AuditLogItem,
@@ -160,19 +161,50 @@ export function SettingsPage() {
   });
 
   const updateFarmMutation = useMutation({
-    mutationFn: () =>
-      apiRequest(`/farms/${farmId}`, {
-        method: 'PATCH',
-        body: {
-          name: farmName,
-          location: farmLocation.trim() || null,
-          milkDropAlertThresholdPct: Number(dropThreshold),
-          milkDropBaselineDays: Number(baselineDays),
+    mutationFn: () => {
+      const payload = {
+        name: farmName,
+        location: farmLocation.trim() || null,
+        milkDropAlertThresholdPct: Number(dropThreshold),
+        milkDropBaselineDays: Number(baselineDays),
+      };
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'Farm',
+        operation: 'UPDATE',
+        entityId: farmId,
+        payload,
+        label: `Update farm settings: ${payload.name}`,
+        onlineRequest: () =>
+          apiRequest(`/farms/${farmId}`, {
+            method: 'PATCH',
+            body: payload,
+          }),
+        onOptimisticQueue: () => {
+          const currentMemberships = useAuthStore.getState().memberships;
+          const updated = currentMemberships.map((m) =>
+            m.farmId === farmId
+              ? {
+                  ...m,
+                  farm: {
+                    ...m.farm,
+                    name: payload.name,
+                    location: payload.location,
+                    milkDropAlertThresholdPct: payload.milkDropAlertThresholdPct,
+                    milkDropBaselineDays: payload.milkDropBaselineDays,
+                  },
+                }
+              : m,
+          );
+          updateMemberships(updated);
         },
-      }),
-    onSuccess: async () => {
-      const list = await apiRequest<{ farms: FarmMembership[] }>('/farms');
-      updateMemberships(list.farms);
+      });
+    },
+    onSuccess: async (outcome) => {
+      if (!outcome.queued) {
+        const list = await apiRequest<{ farms: FarmMembership[] }>('/farms');
+        updateMemberships(list.farms);
+      }
       queryClient.invalidateQueries({ queryKey: ['farm-dashboard', farmId] });
       setFarmFeedback({ tone: 'success', msg: t.settings.farmSaved });
     },

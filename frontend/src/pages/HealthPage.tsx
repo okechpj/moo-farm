@@ -15,6 +15,7 @@ import {
 import { AlertBanner, Badge, Button, Card, InitialsAvatar, Input } from '../components/ui';
 import { tFmt, useT } from '../i18n/translations';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
+import { executeOfflineAwareMutation, patchCachedEndpoint } from '../lib/syncEngine';
 import {
   formatKes,
   formatNairobiDate,
@@ -126,19 +127,70 @@ export function HealthPage() {
   }, [checkInAnimalId, activeAnimals]);
 
   const createCheckInMutation = useMutation({
-    mutationFn: () =>
-      apiRequest<{ checkIn: HealthCheckInItem }>(`/farms/${farmId}/health/check-ins`, {
-        method: 'POST',
-        body: {
-          animalId: checkInAnimalId,
-          checkInDate,
-          mood,
-          appetite,
-          waterIntake,
-          temperatureC: temperatureC !== '' ? Number(temperatureC) : null,
-          notes: checkInNotes.trim() || null,
+    mutationFn: () => {
+      const payload = {
+        animalId: checkInAnimalId,
+        checkInDate,
+        mood,
+        appetite,
+        waterIntake,
+        temperatureC: temperatureC !== '' ? Number(temperatureC) : null,
+        notes: checkInNotes.trim() || null,
+      };
+      const animal = activeAnimals.find((a) => a.id === checkInAnimalId);
+      const label = animal ? `Health check-in: ${animal.name}` : 'Health check-in';
+      return executeOfflineAwareMutation<{ checkIn: HealthCheckInItem }>({
+        farmId,
+        entityType: 'HealthCheckIn',
+        operation: 'CREATE',
+        payload,
+        label,
+        onlineRequest: (entityId) =>
+          apiRequest<{ checkIn: HealthCheckInItem }>(`/farms/${farmId}/health/check-ins`, {
+            method: 'POST',
+            body: { ...payload, id: entityId },
+          }),
+        onOptimisticQueue: async (entityId) => {
+          const tempVal = payload.temperatureC;
+          const needsAttention =
+            mood === 'RESTLESS' ||
+            mood === 'LETHARGIC' ||
+            mood === 'DISTRESSED' ||
+            appetite !== 'NORMAL' ||
+            waterIntake === 'LOW' ||
+            (tempVal !== null && (tempVal >= 39.5 || tempVal <= 37.5));
+          const optimistic: HealthCheckInItem = {
+            id: entityId,
+            farmId,
+            animalId: checkInAnimalId,
+            animalName: animal?.name ?? '',
+            animalTag: animal?.tagNumber ?? '',
+            checkInDate,
+            mood,
+            appetite,
+            waterIntake,
+            temperatureC: tempVal,
+            needsAttention,
+            notes: payload.notes,
+            recordedBy: {
+              id: useAuthStore.getState().user?.id ?? 'local',
+              fullName: useAuthStore.getState().user?.fullName ?? 'You',
+            },
+            version: 1,
+            createdAt: new Date().toISOString(),
+          };
+          await patchCachedEndpoint<{ checkIns: HealthCheckInItem[] }>(
+            farmId,
+            `/farms/${farmId}/health/check-ins?limit=50`,
+            (cur) => ({ checkIns: [optimistic, ...(cur?.checkIns ?? [])] }),
+          );
+          queryClient.setQueryData<{ checkIns: HealthCheckInItem[] }>(
+            ['health-check-ins', farmId],
+            (cur) => ({ checkIns: [optimistic, ...(cur?.checkIns ?? [])] }),
+          );
         },
-      }),
+      });
+    },
     onSuccess: () => {
       setTemperatureC('');
       setCheckInNotes('');
@@ -218,36 +270,129 @@ export function HealthPage() {
   const saveTreatmentMutation = useMutation({
     mutationFn: () => {
       if (editingTreatment) {
-        return apiRequest(`/farms/${farmId}/health/treatments/${editingTreatment.id}`, {
-          method: 'PATCH',
-          body: {
-            conditionName: trCondition.trim(),
-            symptoms: trSymptoms.trim() || null,
-            medicationName: trMedication.trim() || null,
-            dosage: trDosage.trim() || null,
-            vetName: trVet.trim() || null,
-            withdrawalEndDate: trWithdrawalEnd || null,
-            status: trStatus,
-            ...(canViewExpenses ? { costKes: trCost !== '' ? Number(trCost) : null } : {}),
-            notes: trNotes.trim() || null,
-          },
-        });
-      }
-      const withdrawalDaysNum = Number(trWithdrawalDays || 0);
-      return apiRequest(`/farms/${farmId}/health/treatments`, {
-        method: 'POST',
-        body: {
-          animalId: trAnimalId,
+        const payload = {
           conditionName: trCondition.trim(),
           symptoms: trSymptoms.trim() || null,
           medicationName: trMedication.trim() || null,
           dosage: trDosage.trim() || null,
           vetName: trVet.trim() || null,
-          treatmentDate: trDate,
-          withdrawalDays: withdrawalDaysNum > 0 ? withdrawalDaysNum : 0,
+          withdrawalEndDate: trWithdrawalEnd || null,
           status: trStatus,
           ...(canViewExpenses ? { costKes: trCost !== '' ? Number(trCost) : null } : {}),
           notes: trNotes.trim() || null,
+        };
+        return executeOfflineAwareMutation({
+          farmId,
+          entityType: 'HealthTreatment',
+          operation: 'UPDATE',
+          entityId: editingTreatment.id,
+          baseVersion: editingTreatment.version,
+          payload,
+          label: `Update treatment: ${payload.conditionName}`,
+          onlineRequest: () =>
+            apiRequest(`/farms/${farmId}/health/treatments/${editingTreatment.id}`, {
+              method: 'PATCH',
+              body: payload,
+            }),
+          onOptimisticQueue: async () => {
+            const updated: HealthTreatmentItem = {
+              ...editingTreatment,
+              conditionName: payload.conditionName,
+              symptoms: payload.symptoms,
+              medicationName: payload.medicationName,
+              dosage: payload.dosage,
+              vetName: payload.vetName,
+              withdrawalEndDate: payload.withdrawalEndDate,
+              status: payload.status,
+              costKes:
+                canViewExpenses && trCost !== '' ? Number(trCost) : editingTreatment.costKes,
+              notes: payload.notes,
+              version: editingTreatment.version + 1,
+            };
+            await patchCachedEndpoint<{ treatments: HealthTreatmentItem[] }>(
+              farmId,
+              `/farms/${farmId}/health/treatments?limit=60`,
+              (cur) => ({
+                treatments: (cur?.treatments ?? []).map((item) =>
+                  item.id === editingTreatment.id ? updated : item,
+                ),
+              }),
+            );
+            queryClient.setQueryData<{ treatments: HealthTreatmentItem[] }>(
+              ['health-treatments', farmId],
+              (cur) => ({
+                treatments: (cur?.treatments ?? []).map((item) =>
+                  item.id === editingTreatment.id ? updated : item,
+                ),
+              }),
+            );
+          },
+        });
+      }
+      const withdrawalDaysNum = Number(trWithdrawalDays || 0);
+      const payload = {
+        animalId: trAnimalId,
+        conditionName: trCondition.trim(),
+        symptoms: trSymptoms.trim() || null,
+        medicationName: trMedication.trim() || null,
+        dosage: trDosage.trim() || null,
+        vetName: trVet.trim() || null,
+        treatmentDate: trDate,
+        withdrawalDays: withdrawalDaysNum > 0 ? withdrawalDaysNum : 0,
+        status: trStatus,
+        ...(canViewExpenses ? { costKes: trCost !== '' ? Number(trCost) : null } : {}),
+        notes: trNotes.trim() || null,
+      };
+      const animal = activeAnimals.find((a) => a.id === trAnimalId);
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'HealthTreatment',
+        operation: 'CREATE',
+        payload,
+        label: `Treatment: ${payload.conditionName}`,
+        onlineRequest: (entityId) =>
+          apiRequest(`/farms/${farmId}/health/treatments`, {
+            method: 'POST',
+            body: { ...payload, id: entityId },
+          }),
+        onOptimisticQueue: async (entityId) => {
+          const endDate =
+            withdrawalDaysNum > 0 && trDate ? addDaysToDateStr(trDate, withdrawalDaysNum - 1) : null;
+          const optimistic: HealthTreatmentItem = {
+            id: entityId,
+            farmId,
+            animalId: trAnimalId,
+            animalName: animal?.name ?? '',
+            animalTag: animal?.tagNumber ?? '',
+            conditionName: payload.conditionName,
+            symptoms: payload.symptoms,
+            medicationName: payload.medicationName,
+            dosage: payload.dosage,
+            vetName: payload.vetName,
+            treatmentDate: trDate,
+            withdrawalEndDate: endDate,
+            safeToSellDate: endDate ? addDaysToDateStr(endDate, 1) : null,
+            isWithdrawalActive: Boolean(endDate && endDate >= getNairobiTodayDate()),
+            withdrawalDaysRemaining: withdrawalDaysNum > 0 ? withdrawalDaysNum : 0,
+            status: trStatus,
+            costKes: canViewExpenses && trCost !== '' ? Number(trCost) : null,
+            notes: payload.notes,
+            recordedBy: {
+              id: useAuthStore.getState().user?.id ?? 'local',
+              fullName: useAuthStore.getState().user?.fullName ?? 'You',
+            },
+            version: 1,
+            createdAt: new Date().toISOString(),
+          };
+          await patchCachedEndpoint<{ treatments: HealthTreatmentItem[] }>(
+            farmId,
+            `/farms/${farmId}/health/treatments?limit=60`,
+            (cur) => ({ treatments: [optimistic, ...(cur?.treatments ?? [])] }),
+          );
+          queryClient.setQueryData<{ treatments: HealthTreatmentItem[] }>(
+            ['health-treatments', farmId],
+            (cur) => ({ treatments: [optimistic, ...(cur?.treatments ?? [])] }),
+          );
         },
       });
     },
@@ -268,11 +413,47 @@ export function HealthPage() {
   });
 
   const markRecoveredMutation = useMutation({
-    mutationFn: (treatmentId: string) =>
-      apiRequest(`/farms/${farmId}/health/treatments/${treatmentId}`, {
-        method: 'PATCH',
-        body: { status: 'RECOVERED' },
-      }),
+    mutationFn: (treatmentId: string) => {
+      const target = (treatmentsQuery.data?.treatments ?? []).find((item) => item.id === treatmentId);
+      const payload = { status: 'RECOVERED' as const };
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'HealthTreatment',
+        operation: 'UPDATE',
+        entityId: treatmentId,
+        baseVersion: target?.version,
+        payload,
+        label: `Mark recovered: ${target?.conditionName ?? 'Treatment'}`,
+        onlineRequest: () =>
+          apiRequest(`/farms/${farmId}/health/treatments/${treatmentId}`, {
+            method: 'PATCH',
+            body: payload,
+          }),
+        onOptimisticQueue: async () => {
+          await patchCachedEndpoint<{ treatments: HealthTreatmentItem[] }>(
+            farmId,
+            `/farms/${farmId}/health/treatments?limit=60`,
+            (cur) => ({
+              treatments: (cur?.treatments ?? []).map((item) =>
+                item.id === treatmentId
+                  ? { ...item, status: 'RECOVERED', version: item.version + 1 }
+                  : item,
+              ),
+            }),
+          );
+          queryClient.setQueryData<{ treatments: HealthTreatmentItem[] }>(
+            ['health-treatments', farmId],
+            (cur) => ({
+              treatments: (cur?.treatments ?? []).map((item) =>
+                item.id === treatmentId
+                  ? { ...item, status: 'RECOVERED', version: item.version + 1 }
+                  : item,
+              ),
+            }),
+          );
+        },
+      });
+    },
     onSuccess: () => {
       setTreatmentFeedback({ tone: 'success', msg: t.health.treatmentUpdated });
       queryClient.invalidateQueries({ queryKey: ['health-treatments', farmId] });
@@ -338,14 +519,97 @@ export function HealthPage() {
         notes: vacNotes.trim() || null,
       };
       if (editingVaccine) {
-        return apiRequest(`/farms/${farmId}/health/vaccinations/${editingVaccine.id}`, {
-          method: 'PATCH',
-          body: payload,
+        return executeOfflineAwareMutation({
+          farmId,
+          entityType: 'Vaccination',
+          operation: 'UPDATE',
+          entityId: editingVaccine.id,
+          baseVersion: editingVaccine.version,
+          payload,
+          label: `Update vaccine: ${payload.vaccineName}`,
+          onlineRequest: () =>
+            apiRequest(`/farms/${farmId}/health/vaccinations/${editingVaccine.id}`, {
+              method: 'PATCH',
+              body: payload,
+            }),
+          onOptimisticQueue: async () => {
+            const updated: VaccinationItem = {
+              ...editingVaccine,
+              vaccineName: payload.vaccineName,
+              administeredDate: payload.administeredDate,
+              nextDueDate: payload.nextDueDate,
+              dose: payload.dose,
+              administeredBy: payload.administeredBy,
+              batchNumber: payload.batchNumber,
+              notes: payload.notes,
+              version: editingVaccine.version + 1,
+            };
+            await patchCachedEndpoint<{ vaccinations: VaccinationItem[] }>(
+              farmId,
+              `/farms/${farmId}/health/vaccinations?limit=60`,
+              (cur) => ({
+                vaccinations: (cur?.vaccinations ?? []).map((item) =>
+                  item.id === editingVaccine.id ? updated : item,
+                ),
+              }),
+            );
+            queryClient.setQueryData<{ vaccinations: VaccinationItem[] }>(
+              ['health-vaccinations', farmId],
+              (cur) => ({
+                vaccinations: (cur?.vaccinations ?? []).map((item) =>
+                  item.id === editingVaccine.id ? updated : item,
+                ),
+              }),
+            );
+          },
         });
       }
-      return apiRequest(`/farms/${farmId}/health/vaccinations`, {
-        method: 'POST',
-        body: { ...payload, animalId: vacAnimalId },
+      const createPayload = { ...payload, animalId: vacAnimalId };
+      const animal = activeAnimals.find((a) => a.id === vacAnimalId);
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'Vaccination',
+        operation: 'CREATE',
+        payload: createPayload,
+        label: `Vaccination: ${payload.vaccineName}`,
+        onlineRequest: (entityId) =>
+          apiRequest(`/farms/${farmId}/health/vaccinations`, {
+            method: 'POST',
+            body: { ...createPayload, id: entityId },
+          }),
+        onOptimisticQueue: async (entityId) => {
+          const optimistic: VaccinationItem = {
+            id: entityId,
+            farmId,
+            animalId: vacAnimalId,
+            animalName: animal?.name ?? '',
+            animalTag: animal?.tagNumber ?? '',
+            vaccineName: payload.vaccineName,
+            administeredDate: payload.administeredDate,
+            nextDueDate: payload.nextDueDate,
+            dueStatus: 'UPCOMING',
+            daysUntilDue: null,
+            dose: payload.dose,
+            administeredBy: payload.administeredBy,
+            batchNumber: payload.batchNumber,
+            notes: payload.notes,
+            recordedBy: {
+              id: useAuthStore.getState().user?.id ?? 'local',
+              fullName: useAuthStore.getState().user?.fullName ?? 'You',
+            },
+            version: 1,
+            createdAt: new Date().toISOString(),
+          };
+          await patchCachedEndpoint<{ vaccinations: VaccinationItem[] }>(
+            farmId,
+            `/farms/${farmId}/health/vaccinations?limit=60`,
+            (cur) => ({ vaccinations: [optimistic, ...(cur?.vaccinations ?? [])] }),
+          );
+          queryClient.setQueryData<{ vaccinations: VaccinationItem[] }>(
+            ['health-vaccinations', farmId],
+            (cur) => ({ vaccinations: [optimistic, ...(cur?.vaccinations ?? [])] }),
+          );
+        },
       });
     },
     onSuccess: () => {

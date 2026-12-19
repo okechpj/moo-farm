@@ -33,6 +33,42 @@ export function getRequiredSyncPermission(
       if (operation === SyncOperationType.CREATE) return 'payments.create';
       if (operation === SyncOperationType.ARCHIVE) return 'payments.manage';
       return null;
+    case 'HealthCheckIn':
+      if (operation === SyncOperationType.CREATE) return 'health.create';
+      return null;
+    case 'Vaccination':
+      if (operation === SyncOperationType.CREATE || operation === SyncOperationType.UPDATE) {
+        return 'health.manage';
+      }
+      return null;
+    case 'HealthTreatment':
+      if (operation === SyncOperationType.CREATE || operation === SyncOperationType.UPDATE) {
+        return 'health.manage';
+      }
+      return null;
+    case 'FarmExpense':
+    case 'OtherIncome':
+      if (operation === SyncOperationType.CREATE || operation === SyncOperationType.ARCHIVE) {
+        return 'expenses.manage';
+      }
+      return null;
+    case 'FeedItem':
+      if (operation === SyncOperationType.CREATE || operation === SyncOperationType.UPDATE) {
+        return 'feed.manage';
+      }
+      return null;
+    case 'FeedRestock':
+    case 'FeedAdjustment':
+      if (operation === SyncOperationType.CREATE) return 'feed.manage';
+      return null;
+    case 'FeedingLog':
+      if (operation === SyncOperationType.CREATE) return 'feed.create';
+      return null;
+    case 'Farm':
+      if (operation === SyncOperationType.UPDATE || operation === SyncOperationType.ARCHIVE) {
+        return 'farm.manage';
+      }
+      return null;
     default:
       return null;
   }

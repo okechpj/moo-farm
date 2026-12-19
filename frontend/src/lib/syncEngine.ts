@@ -155,6 +155,18 @@ function invalidateFarmQueries(queryClient: QueryClient, farmId: string): void {
     ['customers', farmId],
     ['deliveries-checklist', farmId],
     ['payments', farmId],
+    ['health-summary', farmId],
+    ['health-check-ins', farmId],
+    ['health-treatments', farmId],
+    ['health-vaccinations', farmId],
+    ['finance-summary', farmId],
+    ['finance-expenses', farmId],
+    ['finance-other-income', farmId],
+    ['feed-summary', farmId],
+    ['feed-items', farmId],
+    ['feed-logs', farmId],
+    ['feed-movements', farmId],
+    ['sync-history', farmId],
   ];
   for (const key of keys) {
     void queryClient.invalidateQueries({ queryKey: key });

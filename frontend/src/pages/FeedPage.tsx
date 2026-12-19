@@ -14,6 +14,7 @@ import {
 import { AlertBanner, Badge, Button, Card, Input } from '../components/ui';
 import { tFmt, useT } from '../i18n/translations';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
+import { executeOfflineAwareMutation, patchCachedEndpoint } from '../lib/syncEngine';
 import {
   formatKes,
   formatNairobiDate,
@@ -127,18 +128,88 @@ export function FeedPage() {
   const selectedFeedItem = items.find((i) => i.id === logFeedId);
 
   const recordFeedingMutation = useMutation({
-    mutationFn: () =>
-      apiRequest(`/farms/${farmId}/feed/logs`, {
-        method: 'POST',
-        body: {
-          feedItemId: logFeedId,
-          animalId: logAnimalId || null,
-          feedingDate: logDate,
-          session: logSession,
-          quantityUsed: Number(logQty),
-          notes: logNotes.trim() || null,
+    mutationFn: () => {
+      const payload = {
+        feedItemId: logFeedId,
+        animalId: logAnimalId || null,
+        feedingDate: logDate,
+        session: logSession,
+        quantityUsed: Number(logQty),
+        notes: logNotes.trim() || null,
+      };
+      const feedItem = items.find((i) => i.id === logFeedId);
+      const animal = activeAnimals.find((a) => a.id === logAnimalId);
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'FeedingLog',
+        operation: 'CREATE',
+        payload,
+        label: `Feeding: ${feedItem?.name ?? 'Feed'} (${payload.quantityUsed})`,
+        onlineRequest: (entityId) =>
+          apiRequest(`/farms/${farmId}/feed/logs`, {
+            method: 'POST',
+            body: { ...payload, id: entityId },
+          }),
+        onOptimisticQueue: async (entityId) => {
+          const optimisticLog: FeedingLogItem = {
+            id: entityId,
+            farmId,
+            feedItemId: logFeedId,
+            feedName: feedItem?.name ?? '',
+            feedUnit: feedItem?.unit ?? 'KG',
+            feedCategory: feedItem?.category ?? 'CONCENTRATE',
+            animalId: logAnimalId || null,
+            animalName: animal?.name ?? null,
+            animalTag: animal?.tagNumber ?? null,
+            feedingDate: logDate,
+            session: logSession,
+            quantityUsed: payload.quantityUsed,
+            notes: payload.notes,
+            recordedBy: {
+              id: useAuthStore.getState().user?.id ?? 'local',
+              fullName: useAuthStore.getState().user?.fullName ?? 'You',
+            },
+            version: 1,
+            createdAt: new Date().toISOString(),
+          };
+          await patchCachedEndpoint<{ logs: FeedingLogItem[] }>(
+            farmId,
+            `/farms/${farmId}/feed/logs?limit=50`,
+            (cur) => ({ logs: [optimisticLog, ...(cur?.logs ?? [])] }),
+          );
+          queryClient.setQueryData<{ logs: FeedingLogItem[] }>(['feed-logs', farmId], (cur) => ({
+            logs: [optimisticLog, ...(cur?.logs ?? [])],
+          }));
+          if (feedItem) {
+            const nextStock = Math.max(0, Number((feedItem.currentStock - payload.quantityUsed).toFixed(2)));
+            const stockLevel =
+              nextStock <= 0
+                ? 'OUT_OF_STOCK'
+                : nextStock <= feedItem.lowStockThreshold
+                  ? 'LOW_STOCK'
+                  : 'IN_STOCK';
+            await patchCachedEndpoint<{ items: FeedItem[] }>(
+              farmId,
+              `/farms/${farmId}/feed/items`,
+              (cur) => ({
+                items: (cur?.items ?? []).map((it) =>
+                  it.id === feedItem.id
+                    ? { ...it, currentStock: nextStock, stockLevel, version: it.version + 1 }
+                    : it,
+                ),
+              }),
+            );
+            queryClient.setQueryData<{ items: FeedItem[] }>(['feed-items', farmId], (cur) => ({
+              items: (cur?.items ?? []).map((it) =>
+                it.id === feedItem.id
+                  ? { ...it, currentStock: nextStock, stockLevel, version: it.version + 1 }
+                  : it,
+              ),
+            }));
+          }
         },
-      }),
+      });
+    },
     onSuccess: () => {
       setLogQty('');
       setLogNotes('');
@@ -201,34 +272,126 @@ export function FeedPage() {
   const saveItemMutation = useMutation({
     mutationFn: () => {
       if (editingItem) {
-        return apiRequest(`/farms/${farmId}/feed/items/${editingItem.id}`, {
-          method: 'PATCH',
-          body: {
-            name: itemName.trim(),
-            category: itemCategory,
-            unit: itemUnit,
-            lowStockThreshold: Number(itemThreshold || 0),
-            ...(canViewExpenses
-              ? { unitCostKes: itemUnitCost !== '' ? Number(itemUnitCost) : null }
-              : {}),
-            supplierName: itemSupplier.trim() || null,
-            notes: itemNotes.trim() || null,
-          },
-        });
-      }
-      return apiRequest(`/farms/${farmId}/feed/items`, {
-        method: 'POST',
-        body: {
+        const payload = {
           name: itemName.trim(),
           category: itemCategory,
           unit: itemUnit,
-          currentStock: Number(itemOpeningStock || 0),
           lowStockThreshold: Number(itemThreshold || 0),
           ...(canViewExpenses
             ? { unitCostKes: itemUnitCost !== '' ? Number(itemUnitCost) : null }
             : {}),
           supplierName: itemSupplier.trim() || null,
           notes: itemNotes.trim() || null,
+        };
+        return executeOfflineAwareMutation({
+          farmId,
+          entityType: 'FeedItem',
+          operation: 'UPDATE',
+          entityId: editingItem.id,
+          baseVersion: editingItem.version,
+          payload,
+          label: `Update feed: ${payload.name}`,
+          onlineRequest: () =>
+            apiRequest(`/farms/${farmId}/feed/items/${editingItem.id}`, {
+              method: 'PATCH',
+              body: payload,
+            }),
+          onOptimisticQueue: async () => {
+            const stockLevel =
+              editingItem.currentStock <= 0
+                ? 'OUT_OF_STOCK'
+                : editingItem.currentStock <= payload.lowStockThreshold
+                  ? 'LOW_STOCK'
+                  : 'IN_STOCK';
+            const updated: FeedItem = {
+              ...editingItem,
+              name: payload.name,
+              category: payload.category,
+              unit: payload.unit,
+              lowStockThreshold: payload.lowStockThreshold,
+              stockLevel,
+              unitCostKes:
+                canViewExpenses && itemUnitCost !== ''
+                  ? Number(itemUnitCost)
+                  : editingItem.unitCostKes,
+              supplierName: payload.supplierName,
+              notes: payload.notes,
+              version: editingItem.version + 1,
+            };
+            await patchCachedEndpoint<{ items: FeedItem[] }>(
+              farmId,
+              `/farms/${farmId}/feed/items`,
+              (cur) => ({
+                items: (cur?.items ?? []).map((it) =>
+                  it.id === editingItem.id ? updated : it,
+                ),
+              }),
+            );
+            queryClient.setQueryData<{ items: FeedItem[] }>(['feed-items', farmId], (cur) => ({
+              items: (cur?.items ?? []).map((it) =>
+                it.id === editingItem.id ? updated : it,
+              ),
+            }));
+          },
+        });
+      }
+      const payload = {
+        name: itemName.trim(),
+        category: itemCategory,
+        unit: itemUnit,
+        currentStock: Number(itemOpeningStock || 0),
+        lowStockThreshold: Number(itemThreshold || 0),
+        ...(canViewExpenses
+          ? { unitCostKes: itemUnitCost !== '' ? Number(itemUnitCost) : null }
+          : {}),
+        supplierName: itemSupplier.trim() || null,
+        notes: itemNotes.trim() || null,
+      };
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'FeedItem',
+        operation: 'CREATE',
+        payload,
+        label: `New feed: ${payload.name}`,
+        onlineRequest: (entityId) =>
+          apiRequest(`/farms/${farmId}/feed/items`, {
+            method: 'POST',
+            body: { ...payload, id: entityId },
+          }),
+        onOptimisticQueue: async (entityId) => {
+          const stockLevel =
+            payload.currentStock <= 0
+              ? 'OUT_OF_STOCK'
+              : payload.currentStock <= payload.lowStockThreshold
+                ? 'LOW_STOCK'
+                : 'IN_STOCK';
+          const optimistic: FeedItem = {
+            id: entityId,
+            farmId,
+            name: payload.name,
+            category: payload.category,
+            unit: payload.unit,
+            currentStock: payload.currentStock,
+            lowStockThreshold: payload.lowStockThreshold,
+            stockLevel,
+            isLowStock: stockLevel !== 'IN_STOCK',
+            avgDailyUsage: 0,
+            estimatedDaysRemaining: null,
+            unitCostKes: canViewExpenses && itemUnitCost !== '' ? Number(itemUnitCost) : null,
+            supplierName: payload.supplierName,
+            notes: payload.notes,
+            version: 1,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+          await patchCachedEndpoint<{ items: FeedItem[] }>(
+            farmId,
+            `/farms/${farmId}/feed/items`,
+            (cur) => ({ items: [...(cur?.items ?? []), optimistic] }),
+          );
+          queryClient.setQueryData<{ items: FeedItem[] }>(['feed-items', farmId], (cur) => ({
+            items: [...(cur?.items ?? []), optimistic],
+          }));
         },
       });
     },
@@ -268,19 +431,65 @@ export function FeedPage() {
   }
 
   const restockMutation = useMutation({
-    mutationFn: () =>
-      apiRequest(`/farms/${farmId}/feed/items/${restockItem!.id}/restock`, {
-        method: 'POST',
-        body: {
-          quantityAdded: Number(restockQty),
-          ...(canViewExpenses
-            ? { totalCostKes: restockCost !== '' ? Number(restockCost) : null }
-            : {}),
-          supplierName: restockSupplier.trim() || null,
-          movementDate: restockDate,
-          notes: restockNotes.trim() || null,
+    mutationFn: () => {
+      const target = restockItem!;
+      const payload = {
+        feedItemId: target.id,
+        quantityAdded: Number(restockQty),
+        ...(canViewExpenses
+          ? { totalCostKes: restockCost !== '' ? Number(restockCost) : null }
+          : {}),
+        supplierName: restockSupplier.trim() || null,
+        movementDate: restockDate,
+        notes: restockNotes.trim() || null,
+      };
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'FeedRestock',
+        operation: 'CREATE',
+        entityId: target.id,
+        payload,
+        label: `Restock ${target.name} (+${payload.quantityAdded})`,
+        onlineRequest: () =>
+          apiRequest(`/farms/${farmId}/feed/items/${target.id}/restock`, {
+            method: 'POST',
+            body: {
+              quantityAdded: payload.quantityAdded,
+              ...(canViewExpenses ? { totalCostKes: payload.totalCostKes } : {}),
+              supplierName: payload.supplierName,
+              movementDate: payload.movementDate,
+              notes: payload.notes,
+            },
+          }),
+        onOptimisticQueue: async () => {
+          const nextStock = Number((target.currentStock + payload.quantityAdded).toFixed(2));
+          const stockLevel =
+            nextStock <= 0
+              ? 'OUT_OF_STOCK'
+              : nextStock <= target.lowStockThreshold
+                ? 'LOW_STOCK'
+                : 'IN_STOCK';
+          await patchCachedEndpoint<{ items: FeedItem[] }>(
+            farmId,
+            `/farms/${farmId}/feed/items`,
+            (cur) => ({
+              items: (cur?.items ?? []).map((it) =>
+                it.id === target.id
+                  ? { ...it, currentStock: nextStock, stockLevel, version: it.version + 1 }
+                  : it,
+              ),
+            }),
+          );
+          queryClient.setQueryData<{ items: FeedItem[] }>(['feed-items', farmId], (cur) => ({
+            items: (cur?.items ?? []).map((it) =>
+              it.id === target.id
+                ? { ...it, currentStock: nextStock, stockLevel, version: it.version + 1 }
+                : it,
+            ),
+          }));
         },
-      }),
+      });
+    },
     onSuccess: () => {
       setRestockItem(null);
       setPageFeedback({ tone: 'success', msg: t.feed.restockSaved });
@@ -308,14 +517,56 @@ export function FeedPage() {
   }
 
   const adjustMutation = useMutation({
-    mutationFn: () =>
-      apiRequest(`/farms/${farmId}/feed/items/${adjustItem!.id}/adjust`, {
-        method: 'POST',
-        body: {
-          newStock: Number(adjustNewStock),
-          notes: adjustNotes.trim(),
+    mutationFn: () => {
+      const target = adjustItem!;
+      const payload = {
+        feedItemId: target.id,
+        newStock: Number(adjustNewStock),
+        notes: adjustNotes.trim(),
+      };
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'FeedAdjustment',
+        operation: 'CREATE',
+        entityId: target.id,
+        payload,
+        label: `Adjust ${target.name} to ${payload.newStock}`,
+        onlineRequest: () =>
+          apiRequest(`/farms/${farmId}/feed/items/${target.id}/adjust`, {
+            method: 'POST',
+            body: {
+              newStock: payload.newStock,
+              notes: payload.notes,
+            },
+          }),
+        onOptimisticQueue: async () => {
+          const stockLevel =
+            payload.newStock <= 0
+              ? 'OUT_OF_STOCK'
+              : payload.newStock <= target.lowStockThreshold
+                ? 'LOW_STOCK'
+                : 'IN_STOCK';
+          await patchCachedEndpoint<{ items: FeedItem[] }>(
+            farmId,
+            `/farms/${farmId}/feed/items`,
+            (cur) => ({
+              items: (cur?.items ?? []).map((it) =>
+                it.id === target.id
+                  ? { ...it, currentStock: payload.newStock, stockLevel, version: it.version + 1 }
+                  : it,
+              ),
+            }),
+          );
+          queryClient.setQueryData<{ items: FeedItem[] }>(['feed-items', farmId], (cur) => ({
+            items: (cur?.items ?? []).map((it) =>
+              it.id === target.id
+                ? { ...it, currentStock: payload.newStock, stockLevel, version: it.version + 1 }
+                : it,
+            ),
+          }));
         },
-      }),
+      });
+    },
     onSuccess: () => {
       setAdjustItem(null);
       setPageFeedback({ tone: 'success', msg: t.feed.adjustSaved });

@@ -11,6 +11,54 @@ import { createCustomerSchema, updateCustomerSchema } from '../customers/custome
 import { createCustomer, listCustomers, updateCustomer } from '../customers/customers.service';
 import { createDeliverySchema, updateDeliverySchema } from '../deliveries/deliveries.schema';
 import { createDelivery, listDeliveries, updateDelivery } from '../deliveries/deliveries.service';
+import { updateFarmSchema } from '../farms/farms.schema';
+import { archiveFarm, updateFarm } from '../farms/farms.service';
+import {
+  adjustStockSchema,
+  createFeedingLogSchema,
+  createFeedItemSchema,
+  restockFeedSchema,
+  updateFeedItemSchema,
+} from '../feed/feed.schema';
+import {
+  adjustFeedStock,
+  createFeedItem,
+  listFeedingLogs,
+  listFeedItems,
+  recordFeedingLog,
+  restockFeedItem,
+  updateFeedItem,
+} from '../feed/feed.service';
+import {
+  createExpenseSchema,
+  createOtherIncomeSchema,
+  voidFinanceRecordSchema,
+} from '../finances/finances.schema';
+import {
+  createExpense,
+  createOtherIncome,
+  listExpenses,
+  listOtherIncome,
+  voidExpense,
+  voidOtherIncome,
+} from '../finances/finances.service';
+import {
+  createCheckInSchema,
+  createTreatmentSchema,
+  createVaccinationSchema,
+  updateTreatmentSchema,
+  updateVaccinationSchema,
+} from '../health/health.schema';
+import {
+  createCheckIn,
+  createTreatment,
+  createVaccination,
+  listCheckIns,
+  listTreatments,
+  listVaccinations,
+  updateTreatment,
+  updateVaccination,
+} from '../health/health.service';
 import { correctMilkSchema, createMilkSchema } from '../milk/milk.schema';
 import { correctMilkRecord, createMilkRecord, listMilkRecords } from '../milk/milk.service';
 import { createPaymentSchema, voidPaymentSchema } from '../payments/payments.schema';
@@ -143,6 +191,158 @@ async function getCurrentEntityVersion(
           }
         : { exists: false, version: 0 };
     }
+    case 'HealthCheckIn': {
+      const row = await prisma.healthCheckIn.findFirst({
+        where: { id: entityId, farmId },
+        select: { id: true, checkInDate: true, mood: true, needsAttention: true, version: true },
+      });
+      return row
+        ? {
+            exists: true,
+            version: row.version,
+            serverSummary: {
+              id: row.id,
+              checkInDate: formatDateOnly(row.checkInDate),
+              mood: row.mood,
+              needsAttention: row.needsAttention,
+              version: row.version,
+            },
+          }
+        : { exists: false, version: 0 };
+    }
+    case 'Vaccination': {
+      const row = await prisma.vaccination.findFirst({
+        where: { id: entityId, farmId },
+        select: { id: true, vaccineName: true, administeredDate: true, nextDueDate: true, version: true },
+      });
+      return row
+        ? {
+            exists: true,
+            version: row.version,
+            serverSummary: {
+              id: row.id,
+              vaccineName: row.vaccineName,
+              administeredDate: formatDateOnly(row.administeredDate),
+              nextDueDate: row.nextDueDate ? formatDateOnly(row.nextDueDate) : null,
+              version: row.version,
+            },
+          }
+        : { exists: false, version: 0 };
+    }
+    case 'HealthTreatment': {
+      const row = await prisma.healthTreatment.findFirst({
+        where: { id: entityId, farmId },
+        select: { id: true, conditionName: true, status: true, withdrawalEndDate: true, version: true },
+      });
+      return row
+        ? {
+            exists: true,
+            version: row.version,
+            serverSummary: {
+              id: row.id,
+              conditionName: row.conditionName,
+              status: row.status,
+              withdrawalEndDate: row.withdrawalEndDate ? formatDateOnly(row.withdrawalEndDate) : null,
+              version: row.version,
+            },
+          }
+        : { exists: false, version: 0 };
+    }
+    case 'FarmExpense': {
+      const row = await prisma.farmExpense.findFirst({
+        where: { id: entityId, farmId },
+        select: { id: true, description: true, amountKes: true, isVoided: true, version: true },
+      });
+      return row
+        ? {
+            exists: true,
+            version: row.version,
+            serverSummary: {
+              id: row.id,
+              description: row.description,
+              amountKes: toNumberOrNull(row.amountKes),
+              isVoided: row.isVoided,
+              version: row.version,
+            },
+          }
+        : { exists: false, version: 0 };
+    }
+    case 'OtherIncome': {
+      const row = await prisma.otherIncome.findFirst({
+        where: { id: entityId, farmId },
+        select: { id: true, description: true, amountKes: true, isVoided: true, version: true },
+      });
+      return row
+        ? {
+            exists: true,
+            version: row.version,
+            serverSummary: {
+              id: row.id,
+              description: row.description,
+              amountKes: toNumberOrNull(row.amountKes),
+              isVoided: row.isVoided,
+              version: row.version,
+            },
+          }
+        : { exists: false, version: 0 };
+    }
+    case 'FeedItem':
+    case 'FeedRestock':
+    case 'FeedAdjustment': {
+      const row = await prisma.feedItem.findFirst({
+        where: { id: entityId, farmId },
+        select: { id: true, name: true, currentStock: true, version: true },
+      });
+      return row
+        ? {
+            exists: true,
+            version: row.version,
+            serverSummary: {
+              id: row.id,
+              name: row.name,
+              currentStock: toNumberOrNull(row.currentStock),
+              version: row.version,
+            },
+          }
+        : { exists: false, version: 0 };
+    }
+    case 'FeedingLog': {
+      const row = await prisma.feedingLog.findFirst({
+        where: { id: entityId, farmId },
+        select: { id: true, feedingDate: true, quantityUsed: true, version: true },
+      });
+      return row
+        ? {
+            exists: true,
+            version: row.version,
+            serverSummary: {
+              id: row.id,
+              feedingDate: formatDateOnly(row.feedingDate),
+              quantityUsed: toNumberOrNull(row.quantityUsed),
+              version: row.version,
+            },
+          }
+        : { exists: false, version: 0 };
+    }
+    case 'Farm': {
+      const row = await prisma.farm.findFirst({
+        where: { id: entityId },
+        select: { id: true, name: true, location: true, archivedAt: true, version: true },
+      });
+      return row
+        ? {
+            exists: true,
+            version: row.version,
+            serverSummary: {
+              id: row.id,
+              name: row.name,
+              location: row.location,
+              archivedAt: row.archivedAt,
+              version: row.version,
+            },
+          }
+        : { exists: false, version: 0 };
+    }
   }
 }
 
@@ -173,10 +373,12 @@ async function recordSyncOp(params: {
 async function executeDomainMutation(
   farmId: string,
   userId: string,
+  permissions: Set<PermissionKey>,
   mutation: SyncMutationItemInput,
   req: Request,
 ): Promise<{ entity: unknown; serverVersion?: number }> {
   const { entityType, entityId, operation, payload } = mutation;
+  const includeFinancials = permissions.has('expenses.view');
 
   if (entityType === 'Animal') {
     if (operation === SyncOperationType.CREATE) {
@@ -244,6 +446,140 @@ async function executeDomainMutation(
       const parsed = voidPaymentSchema.parse({ body: payload }).body;
       const result = await voidPayment(farmId, entityId, userId, parsed.reason, req);
       return { entity: result };
+    }
+  }
+
+  if (entityType === 'HealthCheckIn') {
+    if (operation === SyncOperationType.CREATE) {
+      const parsed = createCheckInSchema.parse({ body: { ...payload, id: entityId } }).body;
+      const checkIn = await createCheckIn(farmId, userId, parsed, req);
+      return { entity: checkIn, serverVersion: checkIn.version };
+    }
+  }
+
+  if (entityType === 'Vaccination') {
+    if (operation === SyncOperationType.CREATE) {
+      const parsed = createVaccinationSchema.parse({ body: { ...payload, id: entityId } }).body;
+      const vaccination = await createVaccination(farmId, userId, parsed, req);
+      return { entity: vaccination, serverVersion: vaccination.version };
+    }
+    if (operation === SyncOperationType.UPDATE) {
+      const parsed = updateVaccinationSchema.parse({ body: payload }).body;
+      const vaccination = await updateVaccination(farmId, entityId, userId, parsed, req);
+      return { entity: vaccination, serverVersion: vaccination.version };
+    }
+  }
+
+  if (entityType === 'HealthTreatment') {
+    if (operation === SyncOperationType.CREATE) {
+      const parsed = createTreatmentSchema.parse({ body: { ...payload, id: entityId } }).body;
+      const treatment = await createTreatment(farmId, userId, parsed, includeFinancials, req);
+      return { entity: treatment, serverVersion: treatment.version };
+    }
+    if (operation === SyncOperationType.UPDATE) {
+      const parsed = updateTreatmentSchema.parse({ body: payload }).body;
+      const treatment = await updateTreatment(
+        farmId,
+        entityId,
+        userId,
+        parsed,
+        includeFinancials,
+        req,
+      );
+      return { entity: treatment, serverVersion: treatment.version };
+    }
+  }
+
+  if (entityType === 'FarmExpense') {
+    if (operation === SyncOperationType.CREATE) {
+      const parsed = createExpenseSchema.parse({ body: { ...payload, id: entityId } }).body;
+      const expense = await createExpense(farmId, userId, parsed, req);
+      return { entity: expense, serverVersion: expense.version };
+    }
+    if (operation === SyncOperationType.ARCHIVE) {
+      const parsed = voidFinanceRecordSchema.parse({ body: payload }).body;
+      const expense = await voidExpense(farmId, entityId, userId, parsed.reason, req);
+      return { entity: expense, serverVersion: expense.version };
+    }
+  }
+
+  if (entityType === 'OtherIncome') {
+    if (operation === SyncOperationType.CREATE) {
+      const parsed = createOtherIncomeSchema.parse({ body: { ...payload, id: entityId } }).body;
+      const income = await createOtherIncome(farmId, userId, parsed, req);
+      return { entity: income, serverVersion: income.version };
+    }
+    if (operation === SyncOperationType.ARCHIVE) {
+      const parsed = voidFinanceRecordSchema.parse({ body: payload }).body;
+      const income = await voidOtherIncome(farmId, entityId, userId, parsed.reason, req);
+      return { entity: income, serverVersion: income.version };
+    }
+  }
+
+  if (entityType === 'FeedItem') {
+    if (operation === SyncOperationType.CREATE) {
+      const parsed = createFeedItemSchema.parse({ body: { ...payload, id: entityId } }).body;
+      const item = await createFeedItem(farmId, userId, parsed, includeFinancials, req);
+      return { entity: item, serverVersion: item.version };
+    }
+    if (operation === SyncOperationType.UPDATE) {
+      const parsed = updateFeedItemSchema.parse({ body: payload }).body;
+      const item = await updateFeedItem(farmId, entityId, userId, parsed, includeFinancials, req);
+      return { entity: item, serverVersion: item.version };
+    }
+  }
+
+  if (entityType === 'FeedRestock') {
+    if (operation === SyncOperationType.CREATE) {
+      const targetFeedItemId =
+        typeof payload.feedItemId === 'string' && payload.feedItemId ? payload.feedItemId : entityId;
+      const parsed = restockFeedSchema.parse({ body: payload }).body;
+      const res = await restockFeedItem(
+        farmId,
+        targetFeedItemId,
+        userId,
+        parsed,
+        includeFinancials,
+        req,
+      );
+      return { entity: res.feedItem, serverVersion: res.feedItem.version };
+    }
+  }
+
+  if (entityType === 'FeedAdjustment') {
+    if (operation === SyncOperationType.CREATE) {
+      const targetFeedItemId =
+        typeof payload.feedItemId === 'string' && payload.feedItemId ? payload.feedItemId : entityId;
+      const parsed = adjustStockSchema.parse({ body: payload }).body;
+      const res = await adjustFeedStock(
+        farmId,
+        targetFeedItemId,
+        userId,
+        parsed,
+        includeFinancials,
+        req,
+      );
+      return { entity: res.feedItem, serverVersion: res.feedItem.version };
+    }
+  }
+
+  if (entityType === 'FeedingLog') {
+    if (operation === SyncOperationType.CREATE) {
+      const parsed = createFeedingLogSchema.parse({ body: { ...payload, id: entityId } }).body;
+      const res = await recordFeedingLog(farmId, userId, parsed, req);
+      return { entity: res.feedingLog, serverVersion: res.feedingLog.version };
+    }
+  }
+
+  if (entityType === 'Farm') {
+    if (operation === SyncOperationType.UPDATE) {
+      const parsed = updateFarmSchema.parse({ body: payload }).body;
+      const farm = await updateFarm(farmId, userId, parsed, req);
+      return { entity: farm, serverVersion: farm.version };
+    }
+    if (operation === SyncOperationType.ARCHIVE) {
+      const res = await archiveFarm(farmId, userId, req);
+      return { entity: res };
     }
   }
 
@@ -403,7 +739,13 @@ export async function processSyncBatch(params: {
 
     // 4. Execute domain service (preserving all validation, financial math, and audit logs)
     try {
-      const { entity, serverVersion } = await executeDomainMutation(farmId, userId, mutation, req);
+      const { entity, serverVersion } = await executeDomainMutation(
+        farmId,
+        userId,
+        permissions,
+        mutation,
+        req,
+      );
       await recordSyncOp({
         farmId,
         userId,
@@ -514,8 +856,23 @@ export async function pullFarmSyncSnapshot(params: {
   const canViewCustomers = permissions.has('customers.view');
   const canViewDeliveries = permissions.has('deliveries.view');
   const canViewPayments = permissions.has('payments.view');
+  const canViewHealth = permissions.has('health.view');
+  const canViewFeed = permissions.has('feed.view');
 
-  const [animals, milkRecords, customers, deliveries, payments] = await Promise.all([
+  const [
+    animals,
+    milkRecords,
+    customers,
+    deliveries,
+    payments,
+    healthCheckIns,
+    vaccinations,
+    treatments,
+    expenses,
+    otherIncomes,
+    feedItems,
+    feedingLogs,
+  ] = await Promise.all([
     canViewAnimals
       ? listAnimals(farmId, {
           includeArchived: Boolean(sinceDate),
@@ -528,6 +885,17 @@ export async function pullFarmSyncSnapshot(params: {
       : Promise.resolve([]),
     canViewDeliveries ? listDeliveries(farmId, { limit }) : Promise.resolve([]),
     canViewPayments ? listPayments(farmId, { limit }) : Promise.resolve([]),
+    canViewHealth ? listCheckIns(farmId, { limit }) : Promise.resolve([]),
+    canViewHealth ? listVaccinations(farmId, { limit }) : Promise.resolve([]),
+    canViewHealth
+      ? listTreatments(farmId, { limit, includeFinancials: canViewExpenses })
+      : Promise.resolve([]),
+    canViewExpenses ? listExpenses(farmId, { limit, includeVoided: Boolean(sinceDate) }) : Promise.resolve([]),
+    canViewExpenses
+      ? listOtherIncome(farmId, { limit, includeVoided: Boolean(sinceDate) })
+      : Promise.resolve([]),
+    canViewFeed ? listFeedItems(farmId, canViewExpenses) : Promise.resolve([]),
+    canViewFeed ? listFeedingLogs(farmId, { limit }) : Promise.resolve([]),
   ]);
 
   return {
@@ -540,6 +908,13 @@ export async function pullFarmSyncSnapshot(params: {
       customers: filterRecordsSince(customers, sinceDate),
       deliveries: filterRecordsSince(deliveries, sinceDate),
       payments: filterRecordsSince(payments, sinceDate),
+      healthCheckIns: filterRecordsSince(healthCheckIns, sinceDate),
+      vaccinations: filterRecordsSince(vaccinations, sinceDate),
+      treatments: filterRecordsSince(treatments, sinceDate),
+      expenses: filterRecordsSince(expenses, sinceDate),
+      otherIncomes: filterRecordsSince(otherIncomes, sinceDate),
+      feedItems: filterRecordsSince(feedItems, sinceDate),
+      feedingLogs: filterRecordsSince(feedingLogs, sinceDate),
     },
   };
 }

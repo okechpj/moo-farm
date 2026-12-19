@@ -7,6 +7,16 @@ export const SYNC_ENTITY_TYPES = [
   'Customer',
   'MilkDelivery',
   'Payment',
+  'HealthCheckIn',
+  'Vaccination',
+  'HealthTreatment',
+  'FarmExpense',
+  'OtherIncome',
+  'FeedItem',
+  'FeedRestock',
+  'FeedAdjustment',
+  'FeedingLog',
+  'Farm',
 ] as const;
 
 export type SyncEntityType = (typeof SYNC_ENTITY_TYPES)[number];

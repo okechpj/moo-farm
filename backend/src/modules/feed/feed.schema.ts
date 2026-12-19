@@ -10,6 +10,7 @@ const optionalDateStr = z
 
 export const createFeedItemSchema = z.object({
   body: z.object({
+    id: z.string().uuid().optional(),
     name: z.string().trim().min(1, 'Feed name is required').max(120),
     category: z.nativeEnum(FeedCategory).default(FeedCategory.CONCENTRATE),
     unit: z.nativeEnum(FeedUnit).default(FeedUnit.KG),
@@ -53,6 +54,7 @@ export const adjustStockSchema = z.object({
 
 export const createFeedingLogSchema = z.object({
   body: z.object({
+    id: z.string().uuid().optional(),
     feedItemId: z.string().uuid('Valid feed item is required'),
     animalId: z.string().uuid().optional().nullable().or(z.literal('')),
     feedingDate: optionalDateStr,

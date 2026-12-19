@@ -474,7 +474,17 @@ export type SyncEntityType =
   | 'MilkProduction'
   | 'Customer'
   | 'MilkDelivery'
-  | 'Payment';
+  | 'Payment'
+  | 'HealthCheckIn'
+  | 'Vaccination'
+  | 'HealthTreatment'
+  | 'FarmExpense'
+  | 'OtherIncome'
+  | 'FeedItem'
+  | 'FeedRestock'
+  | 'FeedAdjustment'
+  | 'FeedingLog'
+  | 'Farm';
 
 export type SyncOperationType = 'CREATE' | 'UPDATE' | 'ARCHIVE';
 export type ServerSyncStatus = 'APPLIED' | 'CONFLICT' | 'REJECTED';
@@ -522,6 +532,30 @@ export interface SyncPullResponse {
     customers: CustomerItem[];
     deliveries: MilkDeliveryItem[];
     payments: PaymentItem[];
+    healthCheckIns?: HealthCheckInItem[];
+    vaccinations?: VaccinationItem[];
+    treatments?: HealthTreatmentItem[];
+    expenses?: FarmExpenseItem[];
+    otherIncomes?: OtherIncomeItem[];
+    feedItems?: FeedItem[];
+    feedingLogs?: FeedingLogItem[];
+  };
+}
+
+export interface SyncHistoryItem {
+  id: string;
+  deviceId: string;
+  clientMutationId: string;
+  entityType: SyncEntityType;
+  entityId: string;
+  operation: SyncOperationType;
+  status: ServerSyncStatus;
+  conflictDetails?: Record<string, unknown> | null;
+  processedAt: string;
+  user?: {
+    id: string;
+    fullName: string;
+    phone: string;
   };
 }
 

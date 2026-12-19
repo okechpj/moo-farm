@@ -18,6 +18,7 @@ export const financeSummaryQuerySchema = z.object({
 
 export const createExpenseSchema = z.object({
   body: z.object({
+    id: z.string().uuid().optional(),
     expenseDate: optionalDateStr,
     category: z.nativeEnum(ExpenseCategory).default(ExpenseCategory.OTHER),
     description: z.string().trim().min(1, 'Expense description is required').max(200),
@@ -44,6 +45,7 @@ export const listExpensesQuerySchema = z.object({
 
 export const createOtherIncomeSchema = z.object({
   body: z.object({
+    id: z.string().uuid().optional(),
     incomeDate: optionalDateStr,
     category: z.nativeEnum(OtherIncomeCategory).default(OtherIncomeCategory.OTHER),
     description: z.string().trim().min(1, 'Income description is required').max(200),

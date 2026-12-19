@@ -27,6 +27,30 @@ describe('Offline Sync Rules & Validation (Unit)', () => {
     expect(getRequiredSyncPermission('Payment', SyncOperationType.CREATE)).toBe('payments.create');
     expect(getRequiredSyncPermission('Payment', SyncOperationType.ARCHIVE)).toBe('payments.manage');
     expect(getRequiredSyncPermission('Payment', SyncOperationType.UPDATE)).toBeNull();
+
+    expect(getRequiredSyncPermission('HealthCheckIn', SyncOperationType.CREATE)).toBe('health.create');
+    expect(getRequiredSyncPermission('HealthCheckIn', SyncOperationType.UPDATE)).toBeNull();
+
+    expect(getRequiredSyncPermission('Vaccination', SyncOperationType.CREATE)).toBe('health.manage');
+    expect(getRequiredSyncPermission('Vaccination', SyncOperationType.UPDATE)).toBe('health.manage');
+
+    expect(getRequiredSyncPermission('HealthTreatment', SyncOperationType.CREATE)).toBe('health.manage');
+    expect(getRequiredSyncPermission('HealthTreatment', SyncOperationType.UPDATE)).toBe('health.manage');
+
+    expect(getRequiredSyncPermission('FarmExpense', SyncOperationType.CREATE)).toBe('expenses.manage');
+    expect(getRequiredSyncPermission('FarmExpense', SyncOperationType.ARCHIVE)).toBe('expenses.manage');
+
+    expect(getRequiredSyncPermission('OtherIncome', SyncOperationType.CREATE)).toBe('expenses.manage');
+    expect(getRequiredSyncPermission('OtherIncome', SyncOperationType.ARCHIVE)).toBe('expenses.manage');
+
+    expect(getRequiredSyncPermission('FeedItem', SyncOperationType.CREATE)).toBe('feed.manage');
+    expect(getRequiredSyncPermission('FeedItem', SyncOperationType.UPDATE)).toBe('feed.manage');
+    expect(getRequiredSyncPermission('FeedRestock', SyncOperationType.CREATE)).toBe('feed.manage');
+    expect(getRequiredSyncPermission('FeedAdjustment', SyncOperationType.CREATE)).toBe('feed.manage');
+    expect(getRequiredSyncPermission('FeedingLog', SyncOperationType.CREATE)).toBe('feed.create');
+
+    expect(getRequiredSyncPermission('Farm', SyncOperationType.UPDATE)).toBe('farm.manage');
+    expect(getRequiredSyncPermission('Farm', SyncOperationType.ARCHIVE)).toBe('farm.manage');
   });
 
   it('detects optimistic concurrency version conflicts accurately', () => {

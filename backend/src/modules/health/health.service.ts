@@ -406,6 +406,7 @@ export async function createCheckIn(
   farmId: string,
   actorUserId: string,
   input: {
+    id?: string;
     animalId: string;
     checkInDate?: string | null;
     mood: CowMood;
@@ -442,6 +443,7 @@ export async function createCheckIn(
   const created = await prisma.$transaction(async (tx) => {
     const row = await tx.healthCheckIn.create({
       data: {
+        ...(input.id ? { id: input.id } : {}),
         farmId,
         animalId: animal.id,
         checkInDate,
@@ -510,6 +512,7 @@ export async function createVaccination(
   farmId: string,
   actorUserId: string,
   input: {
+    id?: string;
     animalId: string;
     vaccineName: string;
     administeredDate?: string | null;
@@ -539,6 +542,7 @@ export async function createVaccination(
   const created = await prisma.$transaction(async (tx) => {
     const row = await tx.vaccination.create({
       data: {
+        ...(input.id ? { id: input.id } : {}),
         farmId,
         animalId: animal.id,
         vaccineName: input.vaccineName.trim(),
@@ -707,6 +711,7 @@ export async function createTreatment(
   farmId: string,
   actorUserId: string,
   input: {
+    id?: string;
     animalId: string;
     conditionName: string;
     symptoms?: string | null;
@@ -752,6 +757,7 @@ export async function createTreatment(
   const created = await prisma.$transaction(async (tx) => {
     const row = await tx.healthTreatment.create({
       data: {
+        ...(input.id ? { id: input.id } : {}),
         farmId,
         animalId: animal.id,
         conditionName: input.conditionName.trim(),

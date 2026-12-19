@@ -339,6 +339,7 @@ export async function createExpense(
   farmId: string,
   actorUserId: string,
   input: {
+    id?: string;
     expenseDate?: string | null;
     category: ExpenseCategory;
     description: string;
@@ -357,6 +358,7 @@ export async function createExpense(
   const created = await prisma.$transaction(async (tx) => {
     const row = await tx.farmExpense.create({
       data: {
+        ...(input.id ? { id: input.id } : {}),
         farmId,
         expenseDate,
         category: input.category,
@@ -495,6 +497,7 @@ export async function createOtherIncome(
   farmId: string,
   actorUserId: string,
   input: {
+    id?: string;
     incomeDate?: string | null;
     category: OtherIncomeCategory;
     description: string;
@@ -513,6 +516,7 @@ export async function createOtherIncome(
   const created = await prisma.$transaction(async (tx) => {
     const row = await tx.otherIncome.create({
       data: {
+        ...(input.id ? { id: input.id } : {}),
         farmId,
         incomeDate,
         category: input.category,

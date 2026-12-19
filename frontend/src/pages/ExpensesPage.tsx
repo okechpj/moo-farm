@@ -24,6 +24,7 @@ import {
 import { AlertBanner, Badge, Button, Card, Input } from '../components/ui';
 import { tFmt, useT } from '../i18n/translations';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
+import { executeOfflineAwareMutation, patchCachedEndpoint } from '../lib/syncEngine';
 import {
   formatKes,
   formatLitres,
@@ -132,20 +133,62 @@ export function ExpensesPage() {
   }
 
   const createExpenseMutation = useMutation({
-    mutationFn: () =>
-      apiRequest<{ expense: FarmExpenseItem }>(`/farms/${farmId}/finances/expenses`, {
-        method: 'POST',
-        body: {
-          category: expCategory,
-          description: expDesc.trim(),
-          amountKes: Number(expAmount),
-          expenseDate: expDate,
-          paymentMethod: expMethod,
-          vendorName: expVendor.trim() || null,
-          referenceCode: expRef.trim() || null,
-          notes: expNotes.trim() || null,
+    mutationFn: () => {
+      const payload = {
+        category: expCategory,
+        description: expDesc.trim(),
+        amountKes: Number(expAmount),
+        expenseDate: expDate,
+        paymentMethod: expMethod,
+        vendorName: expVendor.trim() || null,
+        referenceCode: expRef.trim() || null,
+        notes: expNotes.trim() || null,
+      };
+      return executeOfflineAwareMutation<{ expense: FarmExpenseItem }>({
+        farmId,
+        entityType: 'FarmExpense',
+        operation: 'CREATE',
+        payload,
+        label: `Expense: ${payload.description}`,
+        onlineRequest: (entityId) =>
+          apiRequest<{ expense: FarmExpenseItem }>(`/farms/${farmId}/finances/expenses`, {
+            method: 'POST',
+            body: { ...payload, id: entityId },
+          }),
+        onOptimisticQueue: async (entityId) => {
+          const optimistic: FarmExpenseItem = {
+            id: entityId,
+            farmId,
+            expenseDate: expDate,
+            category: expCategory,
+            description: payload.description,
+            amountKes: payload.amountKes,
+            paymentMethod: expMethod,
+            vendorName: payload.vendorName,
+            referenceCode: payload.referenceCode,
+            notes: payload.notes,
+            isVoided: false,
+            voidedAt: null,
+            voidReason: null,
+            recordedBy: {
+              id: useAuthStore.getState().user?.id ?? 'local',
+              fullName: useAuthStore.getState().user?.fullName ?? 'You',
+            },
+            version: 1,
+            createdAt: new Date().toISOString(),
+          };
+          await patchCachedEndpoint<{ expenses: FarmExpenseItem[] }>(
+            farmId,
+            `/farms/${farmId}/finances/expenses?limit=80`,
+            (cur) => ({ expenses: [optimistic, ...(cur?.expenses ?? [])] }),
+          );
+          queryClient.setQueryData<{ expenses: FarmExpenseItem[] }>(
+            ['finance-expenses', farmId],
+            (cur) => ({ expenses: [optimistic, ...(cur?.expenses ?? [])] }),
+          );
         },
-      }),
+      });
+    },
     onSuccess: () => {
       setExpenseModalOpen(false);
       setFeedback({ tone: 'success', msg: t.finances.expenseSaved });
@@ -159,11 +202,47 @@ export function ExpensesPage() {
   });
 
   const voidExpenseMutation = useMutation({
-    mutationFn: ({ expenseId, reason }: { expenseId: string; reason: string }) =>
-      apiRequest(`/farms/${farmId}/finances/expenses/${expenseId}/void`, {
-        method: 'POST',
-        body: { reason },
-      }),
+    mutationFn: ({ expenseId, reason }: { expenseId: string; reason: string }) => {
+      const target = (expensesQuery.data?.expenses ?? []).find((e) => e.id === expenseId);
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'FarmExpense',
+        operation: 'ARCHIVE',
+        entityId: expenseId,
+        baseVersion: target?.version,
+        payload: { reason },
+        label: `Void expense: ${target?.description ?? 'Expense'}`,
+        onlineRequest: () =>
+          apiRequest(`/farms/${farmId}/finances/expenses/${expenseId}/void`, {
+            method: 'POST',
+            body: { reason },
+          }),
+        onOptimisticQueue: async () => {
+          const voidedAt = new Date().toISOString();
+          await patchCachedEndpoint<{ expenses: FarmExpenseItem[] }>(
+            farmId,
+            `/farms/${farmId}/finances/expenses?limit=80`,
+            (cur) => ({
+              expenses: (cur?.expenses ?? []).map((item) =>
+                item.id === expenseId
+                  ? { ...item, isVoided: true, voidedAt, voidReason: reason, version: item.version + 1 }
+                  : item,
+              ),
+            }),
+          );
+          queryClient.setQueryData<{ expenses: FarmExpenseItem[] }>(
+            ['finance-expenses', farmId],
+            (cur) => ({
+              expenses: (cur?.expenses ?? []).map((item) =>
+                item.id === expenseId
+                  ? { ...item, isVoided: true, voidedAt, voidReason: reason, version: item.version + 1 }
+                  : item,
+              ),
+            }),
+          );
+        },
+      });
+    },
     onSuccess: () => {
       setFeedback({ tone: 'success', msg: t.finances.expenseVoided });
       queryClient.invalidateQueries({ queryKey: ['finance-summary', farmId] });
@@ -204,20 +283,62 @@ export function ExpensesPage() {
   }
 
   const createIncomeMutation = useMutation({
-    mutationFn: () =>
-      apiRequest<{ income: OtherIncomeItem }>(`/farms/${farmId}/finances/other-income`, {
-        method: 'POST',
-        body: {
-          category: incCategory,
-          description: incDesc.trim(),
-          amountKes: Number(incAmount),
-          incomeDate: incDate,
-          paymentMethod: incMethod,
-          payerName: incPayer.trim() || null,
-          referenceCode: incRef.trim() || null,
-          notes: incNotes.trim() || null,
+    mutationFn: () => {
+      const payload = {
+        category: incCategory,
+        description: incDesc.trim(),
+        amountKes: Number(incAmount),
+        incomeDate: incDate,
+        paymentMethod: incMethod,
+        payerName: incPayer.trim() || null,
+        referenceCode: incRef.trim() || null,
+        notes: incNotes.trim() || null,
+      };
+      return executeOfflineAwareMutation<{ income: OtherIncomeItem }>({
+        farmId,
+        entityType: 'OtherIncome',
+        operation: 'CREATE',
+        payload,
+        label: `Other income: ${payload.description}`,
+        onlineRequest: (entityId) =>
+          apiRequest<{ income: OtherIncomeItem }>(`/farms/${farmId}/finances/other-income`, {
+            method: 'POST',
+            body: { ...payload, id: entityId },
+          }),
+        onOptimisticQueue: async (entityId) => {
+          const optimistic: OtherIncomeItem = {
+            id: entityId,
+            farmId,
+            incomeDate: incDate,
+            category: incCategory,
+            description: payload.description,
+            amountKes: payload.amountKes,
+            paymentMethod: incMethod,
+            payerName: payload.payerName,
+            referenceCode: payload.referenceCode,
+            notes: payload.notes,
+            isVoided: false,
+            voidedAt: null,
+            voidReason: null,
+            recordedBy: {
+              id: useAuthStore.getState().user?.id ?? 'local',
+              fullName: useAuthStore.getState().user?.fullName ?? 'You',
+            },
+            version: 1,
+            createdAt: new Date().toISOString(),
+          };
+          await patchCachedEndpoint<{ incomes: OtherIncomeItem[] }>(
+            farmId,
+            `/farms/${farmId}/finances/other-income?limit=80`,
+            (cur) => ({ incomes: [optimistic, ...(cur?.incomes ?? [])] }),
+          );
+          queryClient.setQueryData<{ incomes: OtherIncomeItem[] }>(
+            ['finance-other-income', farmId],
+            (cur) => ({ incomes: [optimistic, ...(cur?.incomes ?? [])] }),
+          );
         },
-      }),
+      });
+    },
     onSuccess: () => {
       setIncomeModalOpen(false);
       setFeedback({ tone: 'success', msg: t.finances.incomeSaved });
@@ -231,11 +352,47 @@ export function ExpensesPage() {
   });
 
   const voidIncomeMutation = useMutation({
-    mutationFn: ({ incomeId, reason }: { incomeId: string; reason: string }) =>
-      apiRequest(`/farms/${farmId}/finances/other-income/${incomeId}/void`, {
-        method: 'POST',
-        body: { reason },
-      }),
+    mutationFn: ({ incomeId, reason }: { incomeId: string; reason: string }) => {
+      const target = (otherIncomeQuery.data?.incomes ?? []).find((i) => i.id === incomeId);
+      return executeOfflineAwareMutation({
+        farmId,
+        entityType: 'OtherIncome',
+        operation: 'ARCHIVE',
+        entityId: incomeId,
+        baseVersion: target?.version,
+        payload: { reason },
+        label: `Void income: ${target?.description ?? 'Income'}`,
+        onlineRequest: () =>
+          apiRequest(`/farms/${farmId}/finances/other-income/${incomeId}/void`, {
+            method: 'POST',
+            body: { reason },
+          }),
+        onOptimisticQueue: async () => {
+          const voidedAt = new Date().toISOString();
+          await patchCachedEndpoint<{ incomes: OtherIncomeItem[] }>(
+            farmId,
+            `/farms/${farmId}/finances/other-income?limit=80`,
+            (cur) => ({
+              incomes: (cur?.incomes ?? []).map((item) =>
+                item.id === incomeId
+                  ? { ...item, isVoided: true, voidedAt, voidReason: reason, version: item.version + 1 }
+                  : item,
+              ),
+            }),
+          );
+          queryClient.setQueryData<{ incomes: OtherIncomeItem[] }>(
+            ['finance-other-income', farmId],
+            (cur) => ({
+              incomes: (cur?.incomes ?? []).map((item) =>
+                item.id === incomeId
+                  ? { ...item, isVoided: true, voidedAt, voidReason: reason, version: item.version + 1 }
+                  : item,
+              ),
+            }),
+          );
+        },
+      });
+    },
     onSuccess: () => {
       setFeedback({ tone: 'success', msg: t.finances.incomeVoided });
       queryClient.invalidateQueries({ queryKey: ['finance-summary', farmId] });

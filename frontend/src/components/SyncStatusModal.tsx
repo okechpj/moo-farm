@@ -1,9 +1,10 @@
-import { useContext } from 'react';
-import { QueryClientContext } from '@tanstack/react-query';
+import { useContext, useState } from 'react';
+import { QueryClientContext, useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  History,
   RefreshCw,
   Trash2,
   Wifi,
@@ -11,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useT } from '../i18n/translations';
+import { apiRequest } from '../lib/apiClient';
 import { formatNairobiDateTime } from '../lib/formatters';
 import {
   dismissOutboxMutation,
@@ -19,12 +21,14 @@ import {
 } from '../lib/syncEngine';
 import { useAuthStore } from '../stores/authStore';
 import { useSyncStore } from '../stores/syncStore';
+import { SyncHistoryItem } from '../types/api';
 import { AlertBanner, Badge, Button } from './ui';
 
 export function SyncStatusModal() {
   const t = useT();
   const locale = useAuthStore((s) => s.locale);
   const queryClient = useContext(QueryClientContext);
+  const [activeTab, setActiveTab] = useState<'queue' | 'history'>('queue');
 
   const isOnline = useAuthStore((s) => s.isOnline);
   const activeFarmId = useAuthStore((s) => s.activeFarmId);
@@ -34,6 +38,15 @@ export function SyncStatusModal() {
   const lastSyncError = useSyncStore((s) => s.lastSyncError);
   const drawerOpen = useSyncStore((s) => s.drawerOpen);
   const setDrawerOpen = useSyncStore((s) => s.setDrawerOpen);
+
+  const historyQuery = useQuery({
+    queryKey: ['sync-history', activeFarmId],
+    queryFn: () =>
+      apiRequest<{ operations: SyncHistoryItem[] }>(
+        `/farms/${activeFarmId}/sync/history?limit=25`,
+      ),
+    enabled: drawerOpen && Boolean(activeFarmId) && activeTab === 'history',
+  });
 
   if (!drawerOpen) return null;
 
@@ -102,83 +115,164 @@ export function SyncStatusModal() {
 
         {lastSyncError && <AlertBanner tone="error" message={lastSyncError} />}
 
+        {/* Tab Switcher */}
+        <div className="flex gap-2 border-b border-slate-100 pb-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('queue')}
+            className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+              activeTab === 'queue'
+                ? 'bg-[#e6f2ea] text-[#14532d]'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            {t.sync.queueTab} ({items.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('history')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+              activeTab === 'history'
+                ? 'bg-[#e6f2ea] text-[#14532d]'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <History className="h-3.5 w-3.5" />
+            {t.sync.historyTab}
+          </button>
+        </div>
+
         {/* Queue Items */}
-        {items.length === 0 ? (
+        {activeTab === 'queue' ? (
+          items.length === 0 ? (
+            <div className="py-8 text-center space-y-2">
+              <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600" />
+              <p className="text-sm font-semibold text-slate-700">{t.sync.empty}</p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {items.map((item) => {
+                const isConflict = item.status === 'CONFLICT';
+                const isFailed = item.status === 'SYNC_FAILED';
+
+                return (
+                  <div key={item.clientMutationId} className="py-3.5 space-y-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-slate-900">{item.label}</p>
+                        <p className="text-xs text-slate-500">
+                          {item.entityType} • {item.operation} •{' '}
+                          {formatNairobiDateTime(item.createdAt, locale)}
+                        </p>
+                      </div>
+
+                      <Badge tone={isConflict || isFailed ? 'red' : 'amber'}>
+                        {isConflict ? (
+                          <AlertTriangle className="h-3 w-3" />
+                        ) : (
+                          <Clock className="h-3 w-3" />
+                        )}
+                        {isConflict
+                          ? t.sync.conflictBadge
+                          : isFailed
+                            ? t.sync.failedBadge
+                            : t.sync.pendingSyncBadge}
+                      </Badge>
+                    </div>
+
+                    {item.lastError && (
+                      <p className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs font-medium text-red-800">
+                        {item.lastError}
+                      </p>
+                    )}
+
+                    {(isConflict || isFailed) && activeFarmId && (
+                      <div className="flex items-center gap-2 pt-1">
+                        <Button
+                          type="button"
+                          size="md"
+                          variant="outline"
+                          disabled={!isOnline || isSyncing}
+                          onClick={() =>
+                            void retryOutboxMutation(
+                              item.clientMutationId,
+                              activeFarmId,
+                              queryClient,
+                            )
+                          }
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          {t.sync.retry}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="md"
+                          variant="ghost"
+                          onClick={() =>
+                            void dismissOutboxMutation(
+                              item.clientMutationId,
+                              activeFarmId,
+                              queryClient,
+                            )
+                          }
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          {t.sync.dismiss}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : historyQuery.isLoading ? (
+          <div className="py-8 text-center text-sm text-slate-500">{t.sync.historyLoading}</div>
+        ) : historyQuery.isError ? (
+          <AlertBanner tone="error" message={t.sync.historyError} />
+        ) : (historyQuery.data?.operations ?? []).length === 0 ? (
           <div className="py-8 text-center space-y-2">
-            <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600" />
-            <p className="text-sm font-semibold text-slate-700">{t.sync.empty}</p>
+            <History className="mx-auto h-10 w-10 text-slate-400" />
+            <p className="text-sm font-semibold text-slate-700">{t.sync.historyEmpty}</p>
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {items.map((item) => {
-              const isConflict = item.status === 'CONFLICT';
-              const isFailed = item.status === 'SYNC_FAILED';
+            {(historyQuery.data?.operations ?? []).map((op) => {
+              const conflictMsg =
+                op.conflictDetails && typeof op.conflictDetails.message === 'string'
+                  ? op.conflictDetails.message
+                  : null;
+              const badgeTone =
+                op.status === 'APPLIED'
+                  ? 'green'
+                  : op.status === 'CONFLICT'
+                    ? 'amber'
+                    : 'red';
+              const badgeLabel =
+                op.status === 'APPLIED'
+                  ? t.sync.appliedBadge
+                  : op.status === 'CONFLICT'
+                    ? t.sync.conflictBadge
+                    : t.sync.rejectedBadge;
 
               return (
-                <div key={item.clientMutationId} className="py-3.5 space-y-2">
+                <div key={op.id} className="py-3 space-y-1.5">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-slate-900">{item.label}</p>
+                      <p className="text-sm font-bold text-slate-900">
+                        {op.entityType} • {op.operation}
+                      </p>
                       <p className="text-xs text-slate-500">
-                        {item.entityType} • {item.operation} •{' '}
-                        {formatNairobiDateTime(item.createdAt, locale)}
+                        {op.user?.fullName ? `${op.user.fullName} • ` : ''}
+                        {formatNairobiDateTime(op.processedAt, locale)}
                       </p>
                     </div>
-
-                    <Badge tone={isConflict || isFailed ? 'red' : 'amber'}>
-                      {isConflict ? (
-                        <AlertTriangle className="h-3 w-3" />
-                      ) : (
-                        <Clock className="h-3 w-3" />
-                      )}
-                      {isConflict
-                        ? t.sync.conflictBadge
-                        : isFailed
-                          ? t.sync.failedBadge
-                          : t.sync.pendingSyncBadge}
-                    </Badge>
+                    <Badge tone={badgeTone}>{badgeLabel}</Badge>
                   </div>
-
-                  {item.lastError && (
-                    <p className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs font-medium text-red-800">
-                      {item.lastError}
+                  {conflictMsg && (
+                    <p className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-1.5 text-xs text-amber-900">
+                      {conflictMsg}
                     </p>
-                  )}
-
-                  {(isConflict || isFailed) && activeFarmId && (
-                    <div className="flex items-center gap-2 pt-1">
-                      <Button
-                        type="button"
-                        size="md"
-                        variant="outline"
-                        disabled={!isOnline || isSyncing}
-                        onClick={() =>
-                          void retryOutboxMutation(
-                            item.clientMutationId,
-                            activeFarmId,
-                            queryClient,
-                          )
-                        }
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        {t.sync.retry}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="md"
-                        variant="ghost"
-                        onClick={() =>
-                          void dismissOutboxMutation(
-                            item.clientMutationId,
-                            activeFarmId,
-                            queryClient,
-                          )
-                        }
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        {t.sync.dismiss}
-                      </Button>
-                    </div>
                   )}
                 </div>
               );

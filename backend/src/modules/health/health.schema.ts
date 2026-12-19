@@ -15,6 +15,7 @@ const optionalDateStr = z
 
 export const createCheckInSchema = z.object({
   body: z.object({
+    id: z.string().uuid().optional(),
     animalId: z.string().uuid('Valid cow ID is required'),
     checkInDate: optionalDateStr,
     mood: z.nativeEnum(CowMood).default(CowMood.CALM),
@@ -37,6 +38,7 @@ export const listCheckInsQuerySchema = z.object({
 
 export const createVaccinationSchema = z.object({
   body: z.object({
+    id: z.string().uuid().optional(),
     animalId: z.string().uuid('Valid cow ID is required'),
     vaccineName: z.string().trim().min(1, 'Vaccine name is required').max(120),
     administeredDate: optionalDateStr,
@@ -69,6 +71,7 @@ export const listVaccinationsQuerySchema = z.object({
 
 export const createTreatmentSchema = z.object({
   body: z.object({
+    id: z.string().uuid().optional(),
     animalId: z.string().uuid('Valid cow ID is required'),
     conditionName: z.string().trim().min(1, 'Illness or condition name is required').max(140),
     symptoms: z.string().trim().max(500).optional().nullable().or(z.literal('')),
