@@ -1,9 +1,57 @@
 import { NextFunction, Request, Response } from 'express';
-import { AccountType, MembershipStatus, PermissionEffect } from '@prisma/client';
+import { AccountType, MembershipStatus, PermissionEffect, RoleCode } from '@prisma/client';
+import { env } from '../config/env';
 import { prisma } from '../config/prisma';
 import { PermissionKey } from '../config/permissions';
 import { Errors } from '../utils/errors';
 import { verifyAccessToken } from '../utils/tokens';
+
+const AUTH_CACHE_TTL_MS = env.NODE_ENV === 'test' ? 0 : 45_000;
+
+interface CachedUserEntry {
+  expiresAt: number;
+  user: NonNullable<Request['user']> & { isActive: boolean };
+}
+
+interface CachedMembershipEntry {
+  expiresAt: number;
+  farmContext: {
+    farmId: string;
+    membershipId: string;
+    roleCode: RoleCode;
+    roleName: string;
+    permissions: Set<PermissionKey>;
+  };
+}
+
+const userCache = new Map<string, CachedUserEntry>();
+const membershipCache = new Map<string, CachedMembershipEntry>();
+
+export function invalidateAuthCache(userId?: string, farmId?: string): void {
+  if (userId) {
+    userCache.delete(userId);
+    if (farmId) {
+      membershipCache.delete(`${farmId}:${userId}`);
+    } else {
+      for (const key of membershipCache.keys()) {
+        if (key.endsWith(`:${userId}`)) {
+          membershipCache.delete(key);
+        }
+      }
+    }
+    return;
+  }
+  if (farmId) {
+    for (const key of membershipCache.keys()) {
+      if (key.startsWith(`${farmId}:`)) {
+        membershipCache.delete(key);
+      }
+    }
+    return;
+  }
+  userCache.clear();
+  membershipCache.clear();
+}
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -47,6 +95,25 @@ export async function authenticate(
       throw Errors.unauthorized('Your session has expired. Please log in again.');
     }
 
+    const now = Date.now();
+    const cachedUser = AUTH_CACHE_TTL_MS > 0 ? userCache.get(payload.sub) : undefined;
+    if (cachedUser && cachedUser.expiresAt > now) {
+      if (!cachedUser.user.isActive || cachedUser.user.tokenVersion !== payload.tv) {
+        userCache.delete(payload.sub);
+        throw Errors.unauthorized('Your session is no longer valid. Please log in again.');
+      }
+      req.user = {
+        id: cachedUser.user.id,
+        phone: cachedUser.user.phone,
+        email: cachedUser.user.email,
+        fullName: cachedUser.user.fullName,
+        accountType: cachedUser.user.accountType,
+        preferredLocale: cachedUser.user.preferredLocale,
+        tokenVersion: cachedUser.user.tokenVersion,
+      };
+      return next();
+    }
+
     const user = await prisma.user.findUnique({
       where: { id: payload.sub },
       select: {
@@ -62,7 +129,15 @@ export async function authenticate(
     });
 
     if (!user || !user.isActive || user.tokenVersion !== payload.tv) {
+      userCache.delete(payload.sub);
       throw Errors.unauthorized('Your session is no longer valid. Please log in again.');
+    }
+
+    if (AUTH_CACHE_TTL_MS > 0) {
+      userCache.set(user.id, {
+        expiresAt: now + AUTH_CACHE_TTL_MS,
+        user,
+      });
     }
 
     req.user = {
@@ -111,6 +186,14 @@ export async function requireFarmMembership(
       throw Errors.badRequest('Invalid farm identifier');
     }
 
+    const cacheKey = `${farmId}:${req.user.id}`;
+    const now = Date.now();
+    const cachedMembership = AUTH_CACHE_TTL_MS > 0 ? membershipCache.get(cacheKey) : undefined;
+    if (cachedMembership && cachedMembership.expiresAt > now) {
+      req.farmContext = cachedMembership.farmContext;
+      return next();
+    }
+
     const membership = await prisma.farmMembership.findUnique({
       where: {
         farmId_userId: {
@@ -142,13 +225,22 @@ export async function requireFarmMembership(
     const baseKeys = membership.role.rolePermissions.map((rp) => rp.permission.key);
     const effective = resolveEffectivePermissions(baseKeys, membership.permissionOverrides);
 
-    req.farmContext = {
+    const farmContext = {
       farmId: membership.farmId,
       membershipId: membership.id,
       roleCode: membership.role.code,
       roleName: membership.role.name,
       permissions: effective,
     };
+
+    if (AUTH_CACHE_TTL_MS > 0) {
+      membershipCache.set(cacheKey, {
+        expiresAt: now + AUTH_CACHE_TTL_MS,
+        farmContext,
+      });
+    }
+
+    req.farmContext = farmContext;
 
     next();
   } catch (err) {

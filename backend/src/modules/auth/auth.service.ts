@@ -242,14 +242,9 @@ export async function loginUser(
   input: { identifier: string; password: string; deviceLabel?: string },
   req: Request,
 ) {
-  let user;
-  if (isLikelyEmail(input.identifier)) {
-    const email = input.identifier.trim().toLowerCase();
-    user = await prisma.user.findUnique({ where: { email } });
-  } else {
-    const phone = normalizePhoneNumber(input.identifier);
-    user = await prisma.user.findUnique({ where: { phone } });
-  }
+  const user = isLikelyEmail(input.identifier)
+    ? await prisma.user.findUnique({ where: { email: input.identifier.trim().toLowerCase() } })
+    : await prisma.user.findUnique({ where: { phone: normalizePhoneNumber(input.identifier) } });
 
   if (!user || !user.isActive) {
     throw Errors.unauthorized('Incorrect phone number/email or password.');

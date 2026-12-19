@@ -191,7 +191,7 @@ function extractErrorMessage(details: Record<string, unknown> | null | undefined
 export async function syncFarmNow(
   farmId: string,
   queryClient?: QueryClient,
-  options?: { skipPull?: boolean },
+  options?: { skipPull?: boolean; minPullIntervalMs?: number },
 ): Promise<SyncRunSummary> {
   if (!farmId) {
     return { ran: false, applied: 0, conflicts: 0, rejected: 0, pulledCount: 0 };
@@ -293,9 +293,15 @@ export async function syncFarmNow(
 
       // Pull incremental/snapshot entities into local Dexie stores
       let pulledCount = 0;
-      if (!options?.skipPull) {
+      const prevSince = await getMeta<string>(getLastSyncMetaKey(farmId));
+      const minPullIntervalMs = options?.minPullIntervalMs ?? 0;
+      const recentlySynced =
+        minPullIntervalMs > 0 &&
+        prevSince !== null &&
+        Date.now() - new Date(prevSince).getTime() < minPullIntervalMs;
+
+      if (!options?.skipPull && !(pendingItems.length === 0 && recentlySynced)) {
         try {
-          const prevSince = await getMeta<string>(getLastSyncMetaKey(farmId));
           const query = prevSince
             ? `?since=${encodeURIComponent(prevSince)}`
             : '';
@@ -309,7 +315,16 @@ export async function syncFarmNow(
             pullRes.changes.milkRecords.length +
             pullRes.changes.customers.length +
             pullRes.changes.deliveries.length +
-            pullRes.changes.payments.length;
+            pullRes.changes.payments.length +
+            (pullRes.changes.healthCheckIns?.length ?? 0) +
+            (pullRes.changes.vaccinations?.length ?? 0) +
+            (pullRes.changes.treatments?.length ?? 0) +
+            (pullRes.changes.expenses?.length ?? 0) +
+            (pullRes.changes.otherIncomes?.length ?? 0) +
+            (pullRes.changes.feedItems?.length ?? 0) +
+            (pullRes.changes.feedingLogs?.length ?? 0) +
+            (pullRes.changes.breedingRecords?.length ?? 0) +
+            (pullRes.changes.tasks?.length ?? 0);
           latestServerTime = pullRes.serverTime;
         } catch {
           // Pull failure should not erase successful push progress

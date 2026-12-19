@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppShell } from './components/AppShell';
@@ -6,25 +6,50 @@ import { useT } from './i18n/translations';
 import { tryRefreshSession } from './lib/apiClient';
 import { flushPendingLocaleSync } from './lib/localeSync';
 import { syncFarmNow } from './lib/syncEngine';
-import { BreedingPage } from './pages/BreedingPage';
-import { CowDetailPage } from './pages/CowDetailPage';
-import { CowsPage } from './pages/CowsPage';
-import { CreateFarmPage } from './pages/CreateFarmPage';
-import { CustomerDetailPage } from './pages/CustomerDetailPage';
-import { CustomersPage } from './pages/CustomersPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { ExpensesPage } from './pages/ExpensesPage';
-import { FeedPage } from './pages/FeedPage';
-import { HealthPage } from './pages/HealthPage';
-import { JoinFarmPage } from './pages/JoinFarmPage';
-import { LoginPage } from './pages/LoginPage';
-import { MilkPage } from './pages/MilkPage';
-import { RegisterPage } from './pages/RegisterPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { TasksPage } from './pages/TasksPage';
 import { useAuthStore } from './stores/authStore';
 import { useSyncStore } from './stores/syncStore';
+
+const BreedingPage = lazy(() =>
+  import('./pages/BreedingPage').then((m) => ({ default: m.BreedingPage })),
+);
+const CowDetailPage = lazy(() =>
+  import('./pages/CowDetailPage').then((m) => ({ default: m.CowDetailPage })),
+);
+const CowsPage = lazy(() => import('./pages/CowsPage').then((m) => ({ default: m.CowsPage })));
+const CreateFarmPage = lazy(() =>
+  import('./pages/CreateFarmPage').then((m) => ({ default: m.CreateFarmPage })),
+);
+const CustomerDetailPage = lazy(() =>
+  import('./pages/CustomerDetailPage').then((m) => ({ default: m.CustomerDetailPage })),
+);
+const CustomersPage = lazy(() =>
+  import('./pages/CustomersPage').then((m) => ({ default: m.CustomersPage })),
+);
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })),
+);
+const ExpensesPage = lazy(() =>
+  import('./pages/ExpensesPage').then((m) => ({ default: m.ExpensesPage })),
+);
+const FeedPage = lazy(() => import('./pages/FeedPage').then((m) => ({ default: m.FeedPage })));
+const HealthPage = lazy(() =>
+  import('./pages/HealthPage').then((m) => ({ default: m.HealthPage })),
+);
+const JoinFarmPage = lazy(() =>
+  import('./pages/JoinFarmPage').then((m) => ({ default: m.JoinFarmPage })),
+);
+const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const MilkPage = lazy(() => import('./pages/MilkPage').then((m) => ({ default: m.MilkPage })));
+const RegisterPage = lazy(() =>
+  import('./pages/RegisterPage').then((m) => ({ default: m.RegisterPage })),
+);
+const ReportsPage = lazy(() =>
+  import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })),
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
+const TasksPage = lazy(() => import('./pages/TasksPage').then((m) => ({ default: m.TasksPage })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -118,11 +143,11 @@ export function App() {
     };
   }, [setOnline, setBootstrapping]);
 
-  // Keep outbox loaded for active farm and auto-sync when online
+  // Keep outbox loaded for active farm and auto-sync when online (throttled to avoid startup waterfall)
   useEffect(() => {
     void useSyncStore.getState().refreshOutbox(activeFarmId);
     if (activeFarmId && isOnline && (accessToken || isOfflineSession)) {
-      void syncFarmNow(activeFarmId, queryClient);
+      void syncFarmNow(activeFarmId, queryClient, { minPullIntervalMs: 120_000 });
     }
     if (isOnline && accessToken) {
       void flushPendingLocaleSync();
@@ -146,7 +171,14 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <Routes>
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-[#f6f9f4]">
+              <img src="/icon.svg" alt="Moo Farm" className="h-10 w-10 rounded-xl animate-pulse" />
+            </div>
+          }
+        >
+          <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/join" element={<JoinFarmPage />} />
@@ -185,7 +217,8 @@ export function App() {
           </Route>
 
           <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+          </Routes>
+        </Suspense>
       </BrowserRouter>
     </QueryClientProvider>
   );
