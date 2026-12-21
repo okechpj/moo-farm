@@ -828,6 +828,23 @@ export interface FinanceSummaryData {
     expensesKes: number;
     netKes: number;
   }[];
+  perAnimalProfit?: AnimalProfitSummaryItem[];
+}
+
+export interface AnimalProfitSummaryItem {
+  animalId: string;
+  animalName: string;
+  tagNumber: string;
+  status: string;
+  milkLitres: number;
+  sellableLitres: number;
+  milkRevenueKes: number;
+  feedCostKes: number;
+  healthCostKes: number;
+  breedingCostKes: number;
+  totalDirectCostKes: number;
+  netDirectProfitKes: number;
+  profitPerLitreKes: number | null;
 }
 
 export interface LowStockFeedAlert {

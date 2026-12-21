@@ -64,6 +64,75 @@ export function computeFinanceKpis(params: {
   };
 }
 
+export interface AnimalProfitInput {
+  animalId: string;
+  animalName: string;
+  tagNumber: string;
+  status: string;
+  totalLitresProduced: number;
+  sellableLitres: number;
+  feedCostCents: number;
+  healthCostCents: number;
+  breedingCostCents: number;
+}
+
+export interface AnimalProfitSummary {
+  animalId: string;
+  animalName: string;
+  tagNumber: string;
+  status: string;
+  milkLitres: number;
+  sellableLitres: number;
+  milkRevenueKes: number;
+  feedCostKes: number;
+  healthCostKes: number;
+  breedingCostKes: number;
+  totalDirectCostKes: number;
+  netDirectProfitKes: number;
+  profitPerLitreKes: number | null;
+}
+
+/**
+ * Computes per-animal direct profitability by attributing farm milk revenue
+ * proportionally by each cow's non-withheld sellable milk output and subtracting
+ * direct per-cow feed, veterinary treatment, and breeding costs.
+ */
+export function computePerAnimalProfit(params: {
+  animals: AnimalProfitInput[];
+  totalFarmMilkRevenueCents: number;
+}): AnimalProfitSummary[] {
+  const totalSellableLitres = params.animals.reduce((acc, a) => acc + a.sellableLitres, 0);
+
+  return params.animals
+    .map((a) => {
+      const milkRevenueCents =
+        totalSellableLitres > 0 && a.sellableLitres > 0
+          ? Math.round((a.sellableLitres / totalSellableLitres) * params.totalFarmMilkRevenueCents)
+          : 0;
+      const totalDirectCostCents = a.feedCostCents + a.healthCostCents + a.breedingCostCents;
+      const netDirectProfitCents = milkRevenueCents - totalDirectCostCents;
+      const milkLitres = round2(a.totalLitresProduced);
+      const netDirectProfitKes = fromCents(netDirectProfitCents);
+
+      return {
+        animalId: a.animalId,
+        animalName: a.animalName,
+        tagNumber: a.tagNumber,
+        status: a.status,
+        milkLitres,
+        sellableLitres: round2(a.sellableLitres),
+        milkRevenueKes: fromCents(milkRevenueCents),
+        feedCostKes: fromCents(a.feedCostCents),
+        healthCostKes: fromCents(a.healthCostCents),
+        breedingCostKes: fromCents(a.breedingCostCents),
+        totalDirectCostKes: fromCents(totalDirectCostCents),
+        netDirectProfitKes,
+        profitPerLitreKes: milkLitres > 0 ? round2(netDirectProfitKes / milkLitres) : null,
+      };
+    })
+    .sort((a, b) => b.netDirectProfitKes - a.netDirectProfitKes);
+}
+
 function serializeExpense(e: {
   id: string;
   farmId: string;
@@ -154,7 +223,17 @@ export async function getFinanceSummary(
     throw Errors.validation('Start date cannot be after end date.');
   }
 
-  const [expenses, otherIncomes, milkPayments, deliveries, milkProductions] = await Promise.all([
+  const [
+    expenses,
+    otherIncomes,
+    milkPayments,
+    deliveries,
+    milkProductions,
+    animals,
+    feedingLogs,
+    healthTreatments,
+    breedingRecords,
+  ] = await Promise.all([
     prisma.farmExpense.findMany({
       where: {
         farmId,
@@ -193,7 +272,47 @@ export async function getFinanceSummary(
         isSuperseded: false,
         recordDate: { gte: fromDate, lte: toDate },
       },
-      select: { recordDate: true, quantityLitres: true },
+      select: {
+        animalId: true,
+        recordDate: true,
+        quantityLitres: true,
+        homeUseLitres: true,
+        spoiledLitres: true,
+        isWithheld: true,
+      },
+    }),
+    prisma.animal.findMany({
+      where: { farmId, archivedAt: null },
+      select: { id: true, name: true, tagNumber: true, status: true },
+      orderBy: { name: 'asc' },
+    }),
+    prisma.feedingLog.findMany({
+      where: {
+        farmId,
+        animalId: { not: null },
+        feedingDate: { gte: fromDate, lte: toDate },
+      },
+      select: {
+        animalId: true,
+        quantityUsed: true,
+        feedItem: { select: { unitCostKes: true } },
+      },
+    }),
+    prisma.healthTreatment.findMany({
+      where: {
+        farmId,
+        costKes: { not: null },
+        treatmentDate: { gte: fromDate, lte: toDate },
+      },
+      select: { animalId: true, costKes: true },
+    }),
+    prisma.breedingRecord.findMany({
+      where: {
+        farmId,
+        costKes: { not: null },
+        eventDate: { gte: fromDate, lte: toDate },
+      },
+      select: { animalId: true, costKes: true },
     }),
   ]);
 
@@ -257,9 +376,64 @@ export async function getFinanceSummary(
   }
 
   let totalLitresProduced = 0;
-  for (const m of milkProductions) {
-    totalLitresProduced += toNumber(m.quantityLitres);
+  const animalBucketMap = new Map<string, AnimalProfitInput>();
+  for (const a of animals) {
+    animalBucketMap.set(a.id, {
+      animalId: a.id,
+      animalName: a.name,
+      tagNumber: a.tagNumber,
+      status: a.status,
+      totalLitresProduced: 0,
+      sellableLitres: 0,
+      feedCostCents: 0,
+      healthCostCents: 0,
+      breedingCostCents: 0,
+    });
   }
+
+  for (const m of milkProductions) {
+    const qty = toNumber(m.quantityLitres);
+    totalLitresProduced += qty;
+    const bucket = animalBucketMap.get(m.animalId);
+    if (bucket) {
+      bucket.totalLitresProduced += qty;
+      if (!m.isWithheld) {
+        const sellable = Math.max(0, qty - toNumber(m.homeUseLitres) - toNumber(m.spoiledLitres));
+        bucket.sellableLitres += sellable;
+      }
+    }
+  }
+
+  for (const fl of feedingLogs) {
+    if (!fl.animalId || !fl.feedItem.unitCostKes) continue;
+    const bucket = animalBucketMap.get(fl.animalId);
+    if (bucket) {
+      const costKes = toNumber(fl.quantityUsed) * toNumber(fl.feedItem.unitCostKes);
+      bucket.feedCostCents += toCents(costKes);
+    }
+  }
+
+  for (const ht of healthTreatments) {
+    if (!ht.costKes) continue;
+    const bucket = animalBucketMap.get(ht.animalId);
+    if (bucket) {
+      bucket.healthCostCents += toCents(ht.costKes);
+    }
+  }
+
+  for (const br of breedingRecords) {
+    if (!br.costKes) continue;
+    const bucket = animalBucketMap.get(br.animalId);
+    if (bucket) {
+      bucket.breedingCostCents += toCents(br.costKes);
+    }
+  }
+
+  const perAnimalProfit = computePerAnimalProfit({
+    animals: Array.from(animalBucketMap.values()),
+    totalFarmMilkRevenueCents:
+      milkBilledCents > 0 ? milkBilledCents : milkRevenueCollectedCents,
+  });
 
   const kpis = computeFinanceKpis({
     milkRevenueCollectedCents,
@@ -298,6 +472,7 @@ export async function getFinanceSummary(
     kpis,
     expenseBreakdown,
     cashFlowSeries,
+    perAnimalProfit,
   };
 }
 

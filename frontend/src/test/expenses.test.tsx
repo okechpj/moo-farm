@@ -90,6 +90,23 @@ const SAMPLE_SUMMARY: FinanceSummaryData = {
     { period: '2026-12-16', cashInKes: 15000, expensesKes: 5000, netKes: 10000 },
     { period: '2026-12-17', cashInKes: 20000, expensesKes: 10000, netKes: 10000 },
   ],
+  perAnimalProfit: [
+    {
+      animalId: 'cow-1',
+      animalName: 'Daisy',
+      tagNumber: 'KE-001',
+      status: 'MILKING',
+      milkLitres: 320,
+      sellableLitres: 320,
+      milkRevenueKes: 21120,
+      feedCostKes: 6000,
+      healthCostKes: 1500,
+      breedingCostKes: 0,
+      totalDirectCostKes: 7500,
+      netDirectProfitKes: 13620,
+      profitPerLitreKes: 42.56,
+    },
+  ],
 };
 
 const SAMPLE_EXPENSES: FarmExpenseItem[] = [
@@ -228,6 +245,9 @@ describe('Expenses & Finances UI', () => {
     expect(screen.getByText(/15,000\.00/)).toBeInTheDocument();
     expect(screen.getByText(/20,000\.00/)).toBeInTheDocument();
     expect(screen.getAllByText(/30\.00\/L/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Profit Summary per Animal')).toBeInTheDocument();
+    expect(screen.getByText('Daisy')).toBeInTheDocument();
+    expect(screen.getByText(/13,620\.00/)).toBeInTheDocument();
     expect(screen.getByText('Feed & Supplements')).toBeInTheDocument();
 
     // Record a farm expense

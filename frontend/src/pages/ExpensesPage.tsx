@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Bar,
   BarChart,
@@ -718,6 +718,82 @@ export function ExpensesPage() {
                         className="h-full rounded-full bg-[#1b6b3a]"
                         style={{ width: `${Math.min(100, Math.max(2, item.sharePct))}%` }}
                       />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          {/* Profit Summary per Animal */}
+          <Card>
+            <div className="mb-3">
+              <h2 className="text-base font-bold text-slate-900">
+                {t.finances.perAnimalProfitTitle}
+              </h2>
+              <p className="text-xs text-slate-500">{t.finances.perAnimalProfitSubtitle}</p>
+            </div>
+            {!summary.perAnimalProfit || summary.perAnimalProfit.length === 0 ? (
+              <p className="text-sm text-slate-500">{t.finances.perAnimalNoAnimals}</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {summary.perAnimalProfit.map((row) => (
+                  <div
+                    key={row.animalId}
+                    className="py-3 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          to={`/cows/${row.animalId}`}
+                          className="font-bold text-slate-900 hover:text-[#1b6b3a] hover:underline"
+                        >
+                          {row.animalName}
+                        </Link>
+                        <span className="text-xs font-mono text-slate-500">{row.tagNumber}</span>
+                        <Badge tone="slate">{formatLitres(row.milkLitres)}</Badge>
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        {tFmt(t.finances.perAnimalCostBreakdown, {
+                          feed: formatKes(row.feedCostKes),
+                          vet: formatKes(row.healthCostKes),
+                          breeding: formatKes(row.breedingCostKes),
+                        })}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-4 text-right">
+                      <div>
+                        <p className="text-[11px] text-slate-500">{t.finances.perAnimalMilkRev}</p>
+                        <p className="text-xs font-bold text-slate-900">
+                          {formatKes(row.milkRevenueKes)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500">
+                          {t.finances.perAnimalDirectCosts}
+                        </p>
+                        <p className="text-xs font-bold text-slate-900">
+                          {formatKes(row.totalDirectCostKes)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500">
+                          {t.finances.perAnimalNetProfit}
+                        </p>
+                        <p
+                          className={`text-sm font-extrabold ${
+                            row.netDirectProfitKes >= 0 ? 'text-emerald-700' : 'text-red-700'
+                          }`}
+                        >
+                          {formatKes(row.netDirectProfitKes)}
+                        </p>
+                        {row.profitPerLitreKes !== null && (
+                          <p className="text-[11px] text-slate-500">
+                            {formatKes(row.profitPerLitreKes)}/L
+                          </p>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}
