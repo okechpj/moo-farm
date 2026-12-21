@@ -594,12 +594,16 @@ export interface HealthCheckInItem {
   createdAt: string;
 }
 
+export type VaccinationScheduleType = 'DISEASE_DRIVEN' | 'AGE_DRIVEN' | 'ROUTINE';
+
 export interface VaccinationItem {
   id: string;
   farmId: string;
   animalId: string;
   animalName: string;
   animalTag: string;
+  animalBreed?: string | null;
+  animalAgeLabel?: string | null;
   vaccineName: string;
   administeredDate: string;
   nextDueDate: string | null;
@@ -608,6 +612,10 @@ export interface VaccinationItem {
   dose: string | null;
   administeredBy: string | null;
   batchNumber: string | null;
+  scheduleType?: VaccinationScheduleType;
+  targetDisease?: string | null;
+  targetAgeLabel?: string | null;
+  reason?: string | null;
   notes: string | null;
   recordedBy: { id: string; fullName: string };
   version: number;
@@ -672,6 +680,8 @@ export interface HealthReminderHistoryItem {
   provider: string;
   mode: 'GATEWAY_SENT' | 'PREVIEW_ONLY' | string;
   messagePreview: string;
+  isAutomatic?: boolean;
+  milestone?: string | null;
   sentBy: string;
   createdAt: string;
 }

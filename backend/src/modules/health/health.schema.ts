@@ -46,6 +46,10 @@ export const createVaccinationSchema = z.object({
     dose: z.string().trim().max(80).optional().nullable().or(z.literal('')),
     administeredBy: z.string().trim().max(120).optional().nullable().or(z.literal('')),
     batchNumber: z.string().trim().max(80).optional().nullable().or(z.literal('')),
+    scheduleType: z.enum(['DISEASE_DRIVEN', 'AGE_DRIVEN', 'ROUTINE']).optional(),
+    targetDisease: z.string().trim().max(120).optional().nullable().or(z.literal('')),
+    targetAgeLabel: z.string().trim().max(80).optional().nullable().or(z.literal('')),
+    reason: z.string().trim().max(200).optional().nullable().or(z.literal('')),
     notes: z.string().trim().max(500).optional().nullable().or(z.literal('')),
   }),
 });
@@ -58,6 +62,10 @@ export const updateVaccinationSchema = z.object({
     dose: z.string().trim().max(80).optional().nullable().or(z.literal('')),
     administeredBy: z.string().trim().max(120).optional().nullable().or(z.literal('')),
     batchNumber: z.string().trim().max(80).optional().nullable().or(z.literal('')),
+    scheduleType: z.enum(['DISEASE_DRIVEN', 'AGE_DRIVEN', 'ROUTINE']).optional(),
+    targetDisease: z.string().trim().max(120).optional().nullable().or(z.literal('')),
+    targetAgeLabel: z.string().trim().max(80).optional().nullable().or(z.literal('')),
+    reason: z.string().trim().max(200).optional().nullable().or(z.literal('')),
     notes: z.string().trim().max(500).optional().nullable().or(z.literal('')),
   }),
 });

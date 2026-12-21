@@ -28,6 +28,7 @@ import {
   listCheckIns,
   listTreatments,
   listVaccinations,
+  runDueVaccinationAutoReminders,
   sendHealthReminder,
   updateTreatment,
   updateVaccination,
@@ -66,6 +67,21 @@ healthRouter.get(
 );
 
 healthRouter.post(
+  '/reminders/run-auto',
+  requirePermission('health.manage'),
+  async (req, res, next) => {
+    try {
+      const summary = await runDueVaccinationAutoReminders({
+        farmId: req.farmContext!.farmId,
+      });
+      return sendSuccess(res, summary);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+healthRouter.post(
   '/check-ins',
   requirePermission('health.create'),
   validate(createCheckInSchema),
@@ -90,6 +106,21 @@ healthRouter.get(
         limit: Number(req.query.limit ?? 60),
       });
       return sendSuccess(res, { vaccinations });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+healthRouter.post(
+  '/reminders/run-auto',
+  requirePermission('health.manage'),
+  async (req, res, next) => {
+    try {
+      const summary = await runDueVaccinationAutoReminders({
+        farmId: req.farmContext!.farmId,
+      });
+      return sendSuccess(res, summary);
     } catch (err) {
       next(err);
     }
@@ -157,6 +188,21 @@ healthRouter.get(
 );
 
 healthRouter.post(
+  '/reminders/run-auto',
+  requirePermission('health.manage'),
+  async (req, res, next) => {
+    try {
+      const summary = await runDueVaccinationAutoReminders({
+        farmId: req.farmContext!.farmId,
+      });
+      return sendSuccess(res, summary);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+healthRouter.post(
   '/treatments',
   requirePermission('health.manage'),
   validate(createTreatmentSchema),
@@ -207,6 +253,21 @@ healthRouter.get('/reminders/status', requirePermission('health.view'), async (r
     next(err);
   }
 });
+
+healthRouter.post(
+  '/reminders/run-auto',
+  requirePermission('health.manage'),
+  async (req, res, next) => {
+    try {
+      const summary = await runDueVaccinationAutoReminders({
+        farmId: req.farmContext!.farmId,
+      });
+      return sendSuccess(res, summary);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 healthRouter.post(
   '/reminders/send',

@@ -6,7 +6,11 @@ import {
   composeHealthDigestMessage,
   composeTreatmentReminderMessage,
   composeVaccinationReminderMessage,
+  decodeVaccinationMetadataNotes,
+  encodeVaccinationMetadataNotes,
   evaluateNeedsAttention,
+  formatAnimalAgeLabel,
+  getAutoReminderMilestone,
 } from '../src/modules/health/health.service';
 import {
   buildSmsDeepLink,
@@ -114,28 +118,41 @@ describe('Health module analytics & domain rules', () => {
       farmName: 'Kiambu Green Dairy',
       animalName: 'Daisy',
       tagNumber: 'KE-001',
+      animalBreed: 'Friesian',
+      animalAgeLabel: '2y 4m',
       vaccineName: 'FMD Booster',
-      nextDueDate: '2026-12-15',
-      dueStatus: 'OVERDUE',
-      daysUntilDue: -2,
+      nextDueDate: '2026-12-24',
+      dueStatus: 'DUE_SOON',
+      daysUntilDue: 3,
+      vetName: 'Dr. Kamau',
+      scheduleType: 'DISEASE_DRIVEN',
+      targetDisease: 'Foot & Mouth Disease',
+      reason: 'Annual herd protection',
       locale: 'en',
     });
-    expect(vacMsgEn).toContain('OVERDUE VACCINATION');
-    expect(vacMsgEn).toContain('Daisy (KE-001)');
-    expect(vacMsgEn).toContain('FMD Booster');
+    expect(vacMsgEn).toContain('In 3 days');
+    expect(vacMsgEn).toContain('Daisy (Tag: KE-001, Breed: Friesian, Age: 2y 4m)');
+    expect(vacMsgEn).toContain('Vet: Dr. Kamau');
+    expect(vacMsgEn).toContain('Foot & Mouth Disease');
+    expect(vacMsgEn).toContain('Annual herd protection');
 
     const vacMsgSw = composeVaccinationReminderMessage({
       farmName: 'Kiambu Green Dairy',
       animalName: 'Daisy',
       tagNumber: 'KE-001',
       vaccineName: 'FMD Booster',
-      nextDueDate: '2026-12-25',
+      nextDueDate: '2026-12-22',
       dueStatus: 'DUE_SOON',
-      daysUntilDue: 4,
+      daysUntilDue: 1,
+      vetName: 'Dkt. Kamau',
+      scheduleType: 'AGE_DRIVEN',
+      targetAgeLabel: '6 months',
       locale: 'sw',
     });
-    expect(vacMsgSw).toContain('Ukumbusho wa Chanjo');
-    expect(vacMsgSw).toContain('bado siku 4');
+    expect(vacMsgSw).toContain('UKUMBUSHO WA CHANJO');
+    expect(vacMsgSw).toContain('Kesho (bado siku 1)');
+    expect(vacMsgSw).toContain('Daktari: Dkt. Kamau');
+    expect(vacMsgSw).toContain('6 months');
 
     const trMsg = composeTreatmentReminderMessage({
       farmName: 'Kiambu Green Dairy',
@@ -197,5 +214,31 @@ describe('Health module analytics & domain rules', () => {
     expect(res.mode).toBe('PREVIEW_ONLY');
     expect(res.provider).toBe('log');
     expect(res.whatsappUrl).toContain('https://wa.me/254711111222');
+  });
+
+  it('encodes/decodes disease-driven & age-driven vaccination metadata and detects 3-day / 1-day auto milestones', () => {
+    const encoded = encodeVaccinationMetadataNotes({
+      scheduleType: 'AGE_DRIVEN',
+      targetDisease: 'Brucellosis',
+      targetAgeLabel: '6 months',
+      reason: 'Heifer calf immunity',
+      notes: 'Keep cold chain',
+    });
+    expect(encoded).toContain('[VAX_META:');
+
+    const decoded = decodeVaccinationMetadataNotes(encoded);
+    expect(decoded).toEqual({
+      scheduleType: 'AGE_DRIVEN',
+      targetDisease: 'Brucellosis',
+      targetAgeLabel: '6 months',
+      reason: 'Heifer calf immunity',
+      notes: 'Keep cold chain',
+    });
+
+    expect(getAutoReminderMilestone(3)).toBe('3_DAY');
+    expect(getAutoReminderMilestone(1)).toBe('1_DAY');
+    expect(getAutoReminderMilestone(2)).toBeNull();
+    expect(getAutoReminderMilestone(0)).toBeNull();
+    expect(formatAnimalAgeLabel('2025-06-21', '2026-12-21')).toBe('1y 6m');
   });
 });

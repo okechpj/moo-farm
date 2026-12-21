@@ -38,6 +38,7 @@ import {
   MessagingChannel,
   SendHealthReminderResult,
   VaccinationItem,
+  VaccinationScheduleType,
   WaterIntakeLevel,
 } from '../types/api';
 
@@ -479,6 +480,10 @@ export function HealthPage() {
   const [vacDose, setVacDose] = useState('');
   const [vacBy, setVacBy] = useState('');
   const [vacBatch, setVacBatch] = useState('');
+  const [vacScheduleType, setVacScheduleType] = useState<VaccinationScheduleType>('ROUTINE');
+  const [vacTargetDisease, setVacTargetDisease] = useState('');
+  const [vacTargetAge, setVacTargetAge] = useState('');
+  const [vacReason, setVacReason] = useState('');
   const [vacNotes, setVacNotes] = useState('');
   const [vacError, setVacError] = useState<string | null>(null);
   const [vaccineFeedback, setVaccineFeedback] = useState<{
@@ -495,6 +500,10 @@ export function HealthPage() {
     setVacDose('');
     setVacBy('');
     setVacBatch('');
+    setVacScheduleType('ROUTINE');
+    setVacTargetDisease('');
+    setVacTargetAge('');
+    setVacReason('');
     setVacNotes('');
     setVacError(null);
     setVaccineModalOpen(true);
@@ -509,6 +518,10 @@ export function HealthPage() {
     setVacDose(v.dose ?? '');
     setVacBy(v.administeredBy ?? '');
     setVacBatch(v.batchNumber ?? '');
+    setVacScheduleType(v.scheduleType ?? 'ROUTINE');
+    setVacTargetDisease(v.targetDisease ?? '');
+    setVacTargetAge(v.targetAgeLabel ?? '');
+    setVacReason(v.reason ?? '');
     setVacNotes(v.notes ?? '');
     setVacError(null);
     setVaccineModalOpen(true);
@@ -523,6 +536,10 @@ export function HealthPage() {
         dose: vacDose.trim() || null,
         administeredBy: vacBy.trim() || null,
         batchNumber: vacBatch.trim() || null,
+        scheduleType: vacScheduleType,
+        targetDisease: vacTargetDisease.trim() || null,
+        targetAgeLabel: vacScheduleType === 'AGE_DRIVEN' ? vacTargetAge.trim() || null : null,
+        reason: vacReason.trim() || null,
         notes: vacNotes.trim() || null,
       };
       if (editingVaccine) {
@@ -647,6 +664,7 @@ export function HealthPage() {
   const [reminderCustomMessage, setReminderCustomMessage] = useState<string>('');
   const [reminderError, setReminderError] = useState<string | null>(null);
   const [reminderResult, setReminderResult] = useState<SendHealthReminderResult | null>(null);
+  const [autoCheckMsg, setAutoCheckMsg] = useState<string | null>(null);
 
   const reminderStatusQuery = useQuery({
     queryKey: ['health-reminder-status', farmId],
@@ -702,6 +720,31 @@ export function HealthPage() {
     onSuccess: (res) => {
       setReminderError(null);
       setReminderResult(res.reminder);
+      queryClient.invalidateQueries({ queryKey: ['health-reminder-status', farmId] });
+    },
+    onError: (err) => {
+      setReminderError(err instanceof ApiClientError ? err.message : t.health.reminderError);
+    },
+  });
+
+  const runAutoCheckMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{
+        checkedCount: number;
+        sentCount: number;
+        skippedDuplicateCount: number;
+      }>(`/farms/${farmId}/health/reminders/run-auto`, {
+        method: 'POST',
+      }),
+    onSuccess: (res) => {
+      setReminderError(null);
+      setAutoCheckMsg(
+        tFmt(t.health.autoCheckResultMsg, {
+          checked: res.checkedCount,
+          sent: res.sentCount,
+          skipped: res.skippedDuplicateCount,
+        }),
+      );
       queryClient.invalidateQueries({ queryKey: ['health-reminder-status', farmId] });
     },
     onError: (err) => {
@@ -1305,6 +1348,13 @@ export function HealthPage() {
                         >
                           {t.statuses.vaccinationDue[v.dueStatus]}
                         </Badge>
+                        {v.scheduleType && v.scheduleType !== 'ROUTINE' && (
+                          <Badge tone="blue">
+                            {v.scheduleType === 'AGE_DRIVEN'
+                              ? `${t.health.scheduleAgeDriven}${v.targetAgeLabel ? `: ${v.targetAgeLabel}` : ''}`
+                              : t.health.scheduleDiseaseDriven}
+                          </Badge>
+                        )}
                       </div>
 
                       <p className="text-xs font-semibold text-slate-700">
@@ -1324,6 +1374,12 @@ export function HealthPage() {
                             })}`
                           : ''}
                       </p>
+
+                      {(v.targetDisease || v.reason) && (
+                        <p className="text-xs text-slate-600">
+                          {[v.targetDisease, v.reason].filter(Boolean).join(' — ')}
+                        </p>
+                      )}
 
                       {(v.dose || v.administeredBy || v.batchNumber) && (
                         <p className="text-xs text-slate-500">
@@ -1546,7 +1602,7 @@ export function HealthPage() {
               </div>
 
               <Input
-                label={t.health.notesLabel}
+                label={t.health.treatmentNotesLabel}
                 placeholder={t.health.treatmentNotesPlaceholder}
                 value={trNotes}
                 onChange={(e) => setTrNotes(e.target.value)}
@@ -1654,8 +1710,60 @@ export function HealthPage() {
                   type="date"
                   value={vacNextDue}
                   onChange={(e) => setVacNextDue(e.target.value)}
+                  hint={t.health.autoReminderDueHint}
                 />
               </div>
+
+              <div>
+                <p className="text-sm font-semibold text-slate-800 mb-1.5">
+                  {t.health.scheduleTypeLabel}
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { key: 'DISEASE_DRIVEN', label: t.health.scheduleDiseaseDriven },
+                      { key: 'AGE_DRIVEN', label: t.health.scheduleAgeDriven },
+                      { key: 'ROUTINE', label: t.health.scheduleRoutine },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setVacScheduleType(opt.key)}
+                      className={`rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors ${
+                        vacScheduleType === opt.key
+                          ? 'border-[#1b6b3a] bg-[#e6f2ea] text-[#14532d]'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <Input
+                label={t.health.targetDiseaseLabel}
+                placeholder={t.health.targetDiseasePlaceholder}
+                value={vacTargetDisease}
+                onChange={(e) => setVacTargetDisease(e.target.value)}
+              />
+
+              {vacScheduleType === 'AGE_DRIVEN' && (
+                <Input
+                  label={t.health.targetAgeLabel}
+                  placeholder={t.health.targetAgePlaceholder}
+                  value={vacTargetAge}
+                  onChange={(e) => setVacTargetAge(e.target.value)}
+                />
+              )}
+
+              <Input
+                label={t.health.reasonLabel}
+                placeholder={t.health.reasonPlaceholder}
+                value={vacReason}
+                onChange={(e) => setVacReason(e.target.value)}
+              />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Input
@@ -1886,7 +1994,7 @@ export function HealthPage() {
                 </div>
               )}
 
-              <div className="flex gap-2 pt-1">
+              <div className="flex flex-wrap gap-2 pt-1">
                 <Button
                   type="button"
                   variant="outline"
@@ -1894,6 +2002,14 @@ export function HealthPage() {
                   onClick={() => setReminderModalOpen(false)}
                 >
                   {t.common.close}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  loading={runAutoCheckMutation.isPending}
+                  onClick={() => runAutoCheckMutation.mutate()}
+                >
+                  {t.health.runAutoCheckBtn}
                 </Button>
                 <Button
                   type="button"
@@ -1905,6 +2021,8 @@ export function HealthPage() {
                   {t.health.reminderSendNowBtn}
                 </Button>
               </div>
+
+              {autoCheckMsg && <AlertBanner tone="info" message={autoCheckMsg} />}
 
               {(reminderStatusQuery.data?.recentReminders.length ?? 0) > 0 && (
                 <div className="pt-3 border-t border-slate-100 space-y-2">
@@ -1921,9 +2039,18 @@ export function HealthPage() {
                           <span>
                             {item.channel} → {item.recipientName ?? item.recipientPhone}
                           </span>
-                          <Badge tone={item.mode === 'GATEWAY_SENT' ? 'green' : 'slate'}>
-                            {item.provider}
-                          </Badge>
+                          <div className="flex items-center gap-1">
+                            {item.isAutomatic && (
+                              <Badge tone="blue">
+                                {item.milestone === '1_DAY'
+                                  ? t.health.autoBadge1d
+                                  : t.health.autoBadge3d}
+                              </Badge>
+                            )}
+                            <Badge tone={item.mode === 'GATEWAY_SENT' ? 'green' : 'slate'}>
+                              {item.provider}
+                            </Badge>
+                          </div>
                         </div>
                         <p className="mt-0.5 text-slate-600 line-clamp-2">{item.messagePreview}</p>
                       </div>

@@ -4,6 +4,7 @@ import {
   HealthTreatmentStatus,
   MembershipStatus,
   Prisma,
+  RoleCode,
   WaterIntakeLevel,
 } from '@prisma/client';
 import { Request } from 'express';
@@ -24,8 +25,116 @@ import {
 import { round2, toNumber } from '../../utils/numbers';
 
 export type VaccinationDueStatus = 'OVERDUE' | 'DUE_SOON' | 'UPCOMING' | 'NONE';
+export type VaccinationScheduleType = 'DISEASE_DRIVEN' | 'AGE_DRIVEN' | 'ROUTINE';
+export type AutoReminderMilestone = '3_DAY' | '1_DAY';
 
 const VACCINATION_DUE_SOON_DAYS = 14;
+const VAX_META_PREFIX = '[VAX_META:';
+
+export function encodeVaccinationMetadataNotes(input: {
+  scheduleType?: VaccinationScheduleType;
+  targetDisease?: string | null;
+  targetAgeLabel?: string | null;
+  reason?: string | null;
+  notes?: string | null;
+}): string | null {
+  const scheduleType = input.scheduleType ?? 'ROUTINE';
+  const targetDisease = input.targetDisease?.trim() || null;
+  const targetAgeLabel = input.targetAgeLabel?.trim() || null;
+  const reason = input.reason?.trim() || null;
+  const plainNotes = input.notes?.trim() || null;
+
+  if (scheduleType === 'ROUTINE' && !targetDisease && !targetAgeLabel && !reason) {
+    return plainNotes;
+  }
+
+  const metaParts = [`type=${scheduleType}`];
+  if (targetDisease) metaParts.push(`disease=${targetDisease.replace(/[|\]]/g, '')}`);
+  if (targetAgeLabel) metaParts.push(`age=${targetAgeLabel.replace(/[|\]]/g, '')}`);
+  if (reason) metaParts.push(`reason=${reason.replace(/[|\]]/g, '')}`);
+  const header = `${VAX_META_PREFIX}${metaParts.join('|')}]`;
+  const combined = plainNotes ? `${header} ${plainNotes}` : header;
+  return combined.slice(0, 500);
+}
+
+export function decodeVaccinationMetadataNotes(rawNotes: string | null | undefined): {
+  scheduleType: VaccinationScheduleType;
+  targetDisease: string | null;
+  targetAgeLabel: string | null;
+  reason: string | null;
+  notes: string | null;
+} {
+  if (!rawNotes || !rawNotes.startsWith(VAX_META_PREFIX)) {
+    return {
+      scheduleType: 'ROUTINE',
+      targetDisease: null,
+      targetAgeLabel: null,
+      reason: null,
+      notes: rawNotes ?? null,
+    };
+  }
+
+  const closeIdx = rawNotes.indexOf(']');
+  if (closeIdx === -1) {
+    return {
+      scheduleType: 'ROUTINE',
+      targetDisease: null,
+      targetAgeLabel: null,
+      reason: null,
+      notes: rawNotes,
+    };
+  }
+
+  const metaBody = rawNotes.slice(VAX_META_PREFIX.length, closeIdx);
+  const rest = rawNotes.slice(closeIdx + 1).trim() || null;
+
+  let scheduleType: VaccinationScheduleType = 'ROUTINE';
+  let targetDisease: string | null = null;
+  let targetAgeLabel: string | null = null;
+  let reason: string | null = null;
+
+  for (const part of metaBody.split('|')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = part.slice(0, eqIdx).trim();
+    const val = part.slice(eqIdx + 1).trim();
+    if (!val) continue;
+    if (key === 'type' && (val === 'DISEASE_DRIVEN' || val === 'AGE_DRIVEN' || val === 'ROUTINE')) {
+      scheduleType = val;
+    } else if (key === 'disease') {
+      targetDisease = val;
+    } else if (key === 'age') {
+      targetAgeLabel = val;
+    } else if (key === 'reason') {
+      reason = val;
+    }
+  }
+
+  return { scheduleType, targetDisease, targetAgeLabel, reason, notes: rest };
+}
+
+export function formatAnimalAgeLabel(
+  dateOfBirthStr: string | null | undefined,
+  refDateStr: string,
+): string | null {
+  if (!dateOfBirthStr) return null;
+  const dobMs = new Date(`${dateOfBirthStr}T00:00:00.000Z`).getTime();
+  const refMs = new Date(`${refDateStr}T00:00:00.000Z`).getTime();
+  if (Number.isNaN(dobMs) || Number.isNaN(refMs) || refMs < dobMs) return null;
+  const totalDays = Math.floor((refMs - dobMs) / (24 * 60 * 60 * 1000));
+  const totalMonths = Math.floor(totalDays / 30.4375);
+  if (totalMonths < 1) return `${totalDays}d`;
+  if (totalMonths < 12) return `${totalMonths}m`;
+  const years = Math.floor(totalMonths / 12);
+  const remMonths = totalMonths % 12;
+  return remMonths > 0 ? `${years}y ${remMonths}m` : `${years}y`;
+}
+
+export function getAutoReminderMilestone(daysUntilDue: number | null): AutoReminderMilestone | null {
+  if (daysUntilDue === 3) return '3_DAY';
+  if (daysUntilDue === 1) return '1_DAY';
+  return null;
+}
 
 /**
  * Pure helper: flags a cow as needing attention if mood, appetite, water intake,
@@ -157,13 +266,21 @@ function serializeVaccination(
     notes: string | null;
     version: number;
     createdAt: Date;
-    animal: { id: string; name: string; tagNumber: string };
+    animal: {
+      id: string;
+      name: string;
+      tagNumber: string;
+      breed?: string | null;
+      dateOfBirth?: Date | null;
+    };
     recordedBy: { id: string; fullName: string };
   },
   todayStr: string,
 ) {
   const nextDueDate = v.nextDueDate ? formatDateOnly(v.nextDueDate) : null;
   const { dueStatus, daysUntilDue } = computeVaccinationDueStatus(nextDueDate, todayStr);
+  const decoded = decodeVaccinationMetadataNotes(v.notes);
+  const dobStr = v.animal.dateOfBirth ? formatDateOnly(v.animal.dateOfBirth) : null;
 
   return {
     id: v.id,
@@ -171,6 +288,8 @@ function serializeVaccination(
     animalId: v.animalId,
     animalName: v.animal.name,
     animalTag: v.animal.tagNumber,
+    animalBreed: v.animal.breed ?? null,
+    animalAgeLabel: formatAnimalAgeLabel(dobStr, todayStr),
     vaccineName: v.vaccineName,
     administeredDate: formatDateOnly(v.administeredDate),
     nextDueDate,
@@ -179,7 +298,11 @@ function serializeVaccination(
     dose: v.dose,
     administeredBy: v.administeredBy,
     batchNumber: v.batchNumber,
-    notes: v.notes,
+    scheduleType: decoded.scheduleType,
+    targetDisease: decoded.targetDisease,
+    targetAgeLabel: decoded.targetAgeLabel,
+    reason: decoded.reason,
+    notes: decoded.notes,
     recordedBy: v.recordedBy,
     version: v.version,
     createdAt: v.createdAt,
@@ -347,7 +470,9 @@ export async function getHealthSummary(farmId: string) {
         animal: { archivedAt: null },
       },
       include: {
-        animal: { select: { id: true, name: true, tagNumber: true } },
+        animal: {
+          select: { id: true, name: true, tagNumber: true, breed: true, dateOfBirth: true },
+        },
         recordedBy: { select: { id: true, fullName: true } },
       },
       orderBy: { nextDueDate: 'asc' },
@@ -504,7 +629,9 @@ export async function listVaccinations(
       ...(filters.animalId ? { animalId: filters.animalId } : {}),
     },
     include: {
-      animal: { select: { id: true, name: true, tagNumber: true } },
+      animal: {
+        select: { id: true, name: true, tagNumber: true, breed: true, dateOfBirth: true },
+      },
       recordedBy: { select: { id: true, fullName: true } },
     },
     orderBy: [{ administeredDate: 'desc' }, { createdAt: 'desc' }],
@@ -526,6 +653,10 @@ export async function createVaccination(
     dose?: string | null;
     administeredBy?: string | null;
     batchNumber?: string | null;
+    scheduleType?: VaccinationScheduleType;
+    targetDisease?: string | null;
+    targetAgeLabel?: string | null;
+    reason?: string | null;
     notes?: string | null;
   },
   req: Request,
@@ -545,6 +676,14 @@ export async function createVaccination(
     throw Errors.validation('Next due date cannot be earlier than the administered date.');
   }
 
+  const encodedNotes = encodeVaccinationMetadataNotes({
+    scheduleType: input.scheduleType,
+    targetDisease: input.targetDisease,
+    targetAgeLabel: input.targetAgeLabel,
+    reason: input.reason,
+    notes: input.notes,
+  });
+
   const created = await prisma.$transaction(async (tx) => {
     const row = await tx.vaccination.create({
       data: {
@@ -557,11 +696,13 @@ export async function createVaccination(
         dose: input.dose?.trim() || null,
         administeredBy: input.administeredBy?.trim() || null,
         batchNumber: input.batchNumber?.trim() || null,
-        notes: input.notes?.trim() || null,
+        notes: encodedNotes,
         recordedById: actorUserId,
       },
       include: {
-        animal: { select: { id: true, name: true, tagNumber: true } },
+        animal: {
+          select: { id: true, name: true, tagNumber: true, breed: true, dateOfBirth: true },
+        },
         recordedBy: { select: { id: true, fullName: true } },
       },
     });
@@ -601,6 +742,10 @@ export async function updateVaccination(
     dose?: string | null;
     administeredBy?: string | null;
     batchNumber?: string | null;
+    scheduleType?: VaccinationScheduleType;
+    targetDisease?: string | null;
+    targetAgeLabel?: string | null;
+    reason?: string | null;
     notes?: string | null;
   },
   req: Request,
@@ -631,6 +776,26 @@ export async function updateVaccination(
     throw Errors.validation('Next due date cannot be earlier than the administered date.');
   }
 
+  const prevDecoded = decodeVaccinationMetadataNotes(existing.notes);
+  const hasMetaUpdate =
+    input.scheduleType !== undefined ||
+    input.targetDisease !== undefined ||
+    input.targetAgeLabel !== undefined ||
+    input.reason !== undefined ||
+    input.notes !== undefined;
+
+  const nextEncodedNotes = hasMetaUpdate
+    ? encodeVaccinationMetadataNotes({
+        scheduleType: input.scheduleType ?? prevDecoded.scheduleType,
+        targetDisease:
+          input.targetDisease !== undefined ? input.targetDisease : prevDecoded.targetDisease,
+        targetAgeLabel:
+          input.targetAgeLabel !== undefined ? input.targetAgeLabel : prevDecoded.targetAgeLabel,
+        reason: input.reason !== undefined ? input.reason : prevDecoded.reason,
+        notes: input.notes !== undefined ? input.notes : prevDecoded.notes,
+      })
+    : undefined;
+
   const updated = await prisma.$transaction(async (tx) => {
     const row = await tx.vaccination.update({
       where: { id: existing.id },
@@ -645,11 +810,13 @@ export async function updateVaccination(
         ...(input.batchNumber !== undefined
           ? { batchNumber: input.batchNumber ? input.batchNumber.trim() : null }
           : {}),
-        ...(input.notes !== undefined ? { notes: input.notes ? input.notes.trim() : null } : {}),
+        ...(nextEncodedNotes !== undefined ? { notes: nextEncodedNotes } : {}),
         version: { increment: 1 },
       },
       include: {
-        animal: { select: { id: true, name: true, tagNumber: true } },
+        animal: {
+          select: { id: true, name: true, tagNumber: true, breed: true, dateOfBirth: true },
+        },
         recordedBy: { select: { id: true, fullName: true } },
       },
     });
@@ -917,34 +1084,102 @@ export function composeVaccinationReminderMessage(params: {
   farmName: string;
   animalName: string;
   tagNumber: string;
+  animalBreed?: string | null;
+  animalAgeLabel?: string | null;
   vaccineName: string;
   nextDueDate: string | null;
   dueStatus: VaccinationDueStatus;
   daysUntilDue: number | null;
+  vetName?: string | null;
+  scheduleType?: VaccinationScheduleType;
+  targetDisease?: string | null;
+  targetAgeLabel?: string | null;
+  reason?: string | null;
   locale: 'en' | 'sw';
 }): string {
-  const { farmName, animalName, tagNumber, vaccineName, nextDueDate, dueStatus, daysUntilDue, locale } =
-    params;
+  const {
+    farmName,
+    animalName,
+    tagNumber,
+    animalBreed,
+    animalAgeLabel,
+    vaccineName,
+    nextDueDate,
+    dueStatus,
+    daysUntilDue,
+    vetName,
+    scheduleType,
+    targetDisease,
+    targetAgeLabel,
+    reason,
+    locale,
+  } = params;
+
+  const cowDetailsParts = [
+    locale === 'sw' ? `Alama: ${tagNumber}` : `Tag: ${tagNumber}`,
+    ...(animalBreed ? [locale === 'sw' ? `Aina: ${animalBreed}` : `Breed: ${animalBreed}`] : []),
+    ...(animalAgeLabel
+      ? [locale === 'sw' ? `Umri: ${animalAgeLabel}` : `Age: ${animalAgeLabel}`]
+      : []),
+  ];
+  const cowLabel = `${animalName} (${cowDetailsParts.join(', ')})`;
+
+  const vetLabel = vetName?.trim()
+    ? vetName.trim()
+    : locale === 'sw'
+      ? 'Daktari wa Shamba'
+      : 'Farm Vet (TBD)';
+
+  const whyParts: string[] = [];
+  if (scheduleType === 'AGE_DRIVEN') {
+    whyParts.push(
+      locale === 'sw'
+        ? `Chanjo ya Umri${targetAgeLabel ? ` (${targetAgeLabel})` : ''}`
+        : `Age-driven${targetAgeLabel ? ` (${targetAgeLabel})` : ''}`,
+    );
+  } else if (scheduleType === 'DISEASE_DRIVEN') {
+    whyParts.push(locale === 'sw' ? 'Kulingana na Ugonjwa' : 'Disease-driven');
+  }
+  if (targetDisease) whyParts.push(targetDisease);
+  if (reason) whyParts.push(reason);
+  const whyText =
+    whyParts.length > 0
+      ? whyParts.join(' — ')
+      : locale === 'sw'
+        ? `Kinga ya ${vaccineName}`
+        : `Routine ${vaccineName} protection`;
 
   if (locale === 'sw') {
     if (!nextDueDate) {
-      return `[${farmName}] Ukumbusho wa Chanjo: ${animalName} (${tagNumber}) — ${vaccineName}.`;
+      return `[${farmName}] Ukumbusho wa Chanjo: ${cowLabel} — ${vaccineName}. Daktari: ${vetLabel}. Sababu: ${whyText}.`;
     }
     if (dueStatus === 'OVERDUE') {
       const overdueDays = Math.abs(daysUntilDue ?? 0);
-      return `[${farmName}] CHANJO IMECHELEWA: ${animalName} (${tagNumber}) anahitaji chanjo ya ${vaccineName}. Tarehe ilikuwa ${nextDueDate} (imechelewa siku ${overdueDays}).`;
+      return `[${farmName}] CHANJO IMECHELEWA: ${cowLabel} anahitaji chanjo ya ${vaccineName}. Tarehe ilikuwa ${nextDueDate} (imechelewa siku ${overdueDays}). Daktari: ${vetLabel}. Sababu: ${whyText}.`;
     }
-    return `[${farmName}] Ukumbusho wa Chanjo: ${animalName} (${tagNumber}) atahitaji chanjo ya ${vaccineName} tarehe ${nextDueDate}${daysUntilDue !== null ? ` (bado siku ${daysUntilDue})` : ''}.`;
+    const timingLabel =
+      daysUntilDue === 1
+        ? 'Kesho (bado siku 1)'
+        : daysUntilDue !== null
+          ? `Bado siku ${daysUntilDue}`
+          : '';
+    return `[${farmName}] UKUMBUSHO WA CHANJO${timingLabel ? ` (${timingLabel})` : ''}: ${cowLabel} atahitaji chanjo ya ${vaccineName} tarehe ${nextDueDate}. Daktari: ${vetLabel}. Sababu: ${whyText}.`;
   }
 
   if (!nextDueDate) {
-    return `[${farmName}] Vaccination Reminder: ${animalName} (${tagNumber}) — ${vaccineName}.`;
+    return `[${farmName}] Vaccination Reminder: ${cowLabel} — ${vaccineName}. Vet: ${vetLabel}. Reason: ${whyText}.`;
   }
   if (dueStatus === 'OVERDUE') {
     const overdueDays = Math.abs(daysUntilDue ?? 0);
-    return `[${farmName}] OVERDUE VACCINATION: ${animalName} (${tagNumber}) is due for ${vaccineName}. Due date was ${nextDueDate} (${overdueDays}d overdue).`;
+    return `[${farmName}] OVERDUE VACCINATION: ${cowLabel} is due for ${vaccineName}. Due date was ${nextDueDate} (${overdueDays}d overdue). Vet: ${vetLabel}. Reason: ${whyText}.`;
   }
-  return `[${farmName}] Vaccination Reminder: ${animalName} (${tagNumber}) is due for ${vaccineName} on ${nextDueDate}${daysUntilDue !== null ? ` (in ${daysUntilDue}d)` : ''}.`;
+  const timingLabel =
+    daysUntilDue === 1
+      ? 'Tomorrow (in 1 day)'
+      : daysUntilDue !== null
+        ? `In ${daysUntilDue} days`
+        : '';
+  return `[${farmName}] VACCINATION REMINDER${timingLabel ? ` (${timingLabel})` : ''}: ${cowLabel} is due for ${vaccineName} on ${nextDueDate}. Vet: ${vetLabel}. Reason: ${whyText}.`;
 }
 
 export function composeTreatmentReminderMessage(params: {
@@ -1078,12 +1313,15 @@ export async function getHealthReminderStatus(farmId: string) {
       orderBy: { joinedAt: 'asc' },
     }),
     prisma.auditLog.findMany({
-      where: { farmId, action: 'health.reminder_sent' },
+      where: {
+        farmId,
+        action: { in: ['health.reminder_sent', 'health.auto_vaccination_reminder_sent'] },
+      },
       include: {
         actor: { select: { id: true, fullName: true } },
       },
       orderBy: { createdAt: 'desc' },
-      take: 15,
+      take: 20,
     }),
   ]);
 
@@ -1107,7 +1345,12 @@ export async function getHealthReminderStatus(farmId: string) {
         provider: String(data.provider ?? 'log'),
         mode: String(data.mode ?? 'PREVIEW_ONLY'),
         messagePreview: String(data.messagePreview ?? ''),
-        sentBy: log.actor?.fullName ?? 'System',
+        isAutomatic: log.action === 'health.auto_vaccination_reminder_sent',
+        milestone: data.milestone ? String(data.milestone) : null,
+        sentBy:
+          log.action === 'health.auto_vaccination_reminder_sent'
+            ? 'Auto Scheduler'
+            : (log.actor?.fullName ?? 'System'),
         createdAt: log.createdAt,
       };
     }),
@@ -1166,23 +1409,36 @@ export async function sendHealthReminder(
   if (input.targetType === 'VACCINATION') {
     const vax = await prisma.vaccination.findFirst({
       where: { id: input.targetId, farmId, animal: { archivedAt: null } },
-      include: { animal: { select: { id: true, name: true, tagNumber: true } } },
+      include: {
+        animal: {
+          select: { id: true, name: true, tagNumber: true, breed: true, dateOfBirth: true },
+        },
+      },
     });
     if (!vax) {
       throw Errors.notFound('Vaccination record was not found on this farm.');
     }
     const nextDueStr = vax.nextDueDate ? formatDateOnly(vax.nextDueDate) : null;
     const dueInfo = computeVaccinationDueStatus(nextDueStr, todayStr);
+    const decoded = decodeVaccinationMetadataNotes(vax.notes);
+    const dobStr = vax.animal.dateOfBirth ? formatDateOnly(vax.animal.dateOfBirth) : null;
     entityType = 'Vaccination';
     entityId = vax.id;
     defaultMessage = composeVaccinationReminderMessage({
       farmName: farm.name,
       animalName: vax.animal.name,
       tagNumber: vax.animal.tagNumber,
+      animalBreed: vax.animal.breed,
+      animalAgeLabel: formatAnimalAgeLabel(dobStr, todayStr),
       vaccineName: vax.vaccineName,
       nextDueDate: nextDueStr,
       dueStatus: dueInfo.dueStatus,
       daysUntilDue: dueInfo.daysUntilDue,
+      vetName: vax.administeredBy,
+      scheduleType: decoded.scheduleType,
+      targetDisease: decoded.targetDisease,
+      targetAgeLabel: decoded.targetAgeLabel,
+      reason: decoded.reason,
       locale: input.locale,
     });
   } else if (input.targetType === 'TREATMENT') {
@@ -1272,5 +1528,203 @@ export async function sendHealthReminder(
     recipientName,
     targetType: input.targetType,
     sentAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Automatically checks for vaccinations due in exactly 3 days or 1 day and dispatches
+ * SMS / WhatsApp reminders to each farm owner, deduplicated by vaccinationId + milestone + nextDueDate + channel.
+ */
+export async function runDueVaccinationAutoReminders(options?: {
+  farmId?: string;
+  todayStr?: string;
+}) {
+  const todayStr = options?.todayStr ?? getNairobiDateString();
+  const targetIn1Day = parseDateOnly(shiftDateString(todayStr, 1));
+  const targetIn3Days = parseDateOnly(shiftDateString(todayStr, 3));
+
+  const dueVaccinations = await prisma.vaccination.findMany({
+    where: {
+      ...(options?.farmId ? { farmId: options.farmId } : {}),
+      nextDueDate: { in: [targetIn1Day, targetIn3Days] },
+      animal: { archivedAt: null },
+      farm: { archivedAt: null },
+    },
+    include: {
+      farm: { select: { id: true, name: true } },
+      animal: {
+        select: { id: true, name: true, tagNumber: true, breed: true, dateOfBirth: true },
+      },
+    },
+  });
+
+  if (dueVaccinations.length === 0) {
+    return {
+      todayStr,
+      checkedCount: 0,
+      sentCount: 0,
+      skippedDuplicateCount: 0,
+      results: [] as Array<{
+        vaccinationId: string;
+        milestone: AutoReminderMilestone;
+        channel: MessagingChannel;
+        recipientPhone: string;
+        mode: string;
+        provider: string;
+      }>,
+    };
+  }
+
+  const capabilities = getMessagingCapabilities();
+  const channelsToSend: MessagingChannel[] = [];
+  if (capabilities.smsConfigured) channelsToSend.push('SMS');
+  if (capabilities.whatsappConfigured) channelsToSend.push('WHATSAPP');
+  if (channelsToSend.length === 0) {
+    // Fallback to preview-only log dispatch on SMS & WhatsApp so the owner still has ready-to-send records
+    channelsToSend.push('WHATSAPP');
+  }
+
+  const farmIds = Array.from(new Set(dueVaccinations.map((v) => v.farmId)));
+  const ownerMemberships = await prisma.farmMembership.findMany({
+    where: {
+      farmId: { in: farmIds },
+      status: MembershipStatus.ACTIVE,
+      role: { code: RoleCode.FARM_OWNER },
+      user: { isActive: true },
+    },
+    include: {
+      user: { select: { id: true, fullName: true, phone: true, preferredLocale: true } },
+    },
+    orderBy: { joinedAt: 'asc' },
+  });
+
+  const existingAutoLogs = await prisma.auditLog.findMany({
+    where: {
+      farmId: { in: farmIds },
+      action: 'health.auto_vaccination_reminder_sent',
+      entityId: { in: dueVaccinations.map((v) => v.id) },
+    },
+    select: { entityId: true, afterData: true },
+  });
+
+  const sentKeySet = new Set<string>();
+  for (const log of existingAutoLogs) {
+    const data = (log.afterData ?? {}) as Record<string, unknown>;
+    const key = `${log.entityId ?? ''}|${String(data.milestone ?? '')}|${String(data.nextDueDate ?? '')}|${String(data.channel ?? '')}|${String(data.recipientPhone ?? '')}`;
+    sentKeySet.add(key);
+  }
+
+  let sentCount = 0;
+  let skippedDuplicateCount = 0;
+  const results: Array<{
+    vaccinationId: string;
+    milestone: AutoReminderMilestone;
+    channel: MessagingChannel;
+    recipientPhone: string;
+    mode: string;
+    provider: string;
+  }> = [];
+
+  for (const vax of dueVaccinations) {
+    const nextDueStr = vax.nextDueDate ? formatDateOnly(vax.nextDueDate) : null;
+    if (!nextDueStr) continue;
+    const dueInfo = computeVaccinationDueStatus(nextDueStr, todayStr);
+    const milestone = getAutoReminderMilestone(dueInfo.daysUntilDue);
+    if (!milestone) continue;
+
+    const owners = ownerMemberships.filter((m) => m.farmId === vax.farmId);
+    if (owners.length === 0) continue;
+
+    const decoded = decodeVaccinationMetadataNotes(vax.notes);
+    const dobStr = vax.animal.dateOfBirth ? formatDateOnly(vax.animal.dateOfBirth) : null;
+
+    for (const owner of owners) {
+      const ownerLocale: 'en' | 'sw' = owner.user.preferredLocale === 'sw' ? 'sw' : 'en';
+      const message = composeVaccinationReminderMessage({
+        farmName: vax.farm.name,
+        animalName: vax.animal.name,
+        tagNumber: vax.animal.tagNumber,
+        animalBreed: vax.animal.breed,
+        animalAgeLabel: formatAnimalAgeLabel(dobStr, todayStr),
+        vaccineName: vax.vaccineName,
+        nextDueDate: nextDueStr,
+        dueStatus: dueInfo.dueStatus,
+        daysUntilDue: dueInfo.daysUntilDue,
+        vetName: vax.administeredBy,
+        scheduleType: decoded.scheduleType,
+        targetDisease: decoded.targetDisease,
+        targetAgeLabel: decoded.targetAgeLabel,
+        reason: decoded.reason,
+        locale: ownerLocale,
+      });
+
+      for (const channel of channelsToSend) {
+        const dedupeKey = `${vax.id}|${milestone}|${nextDueStr}|${channel}|${owner.user.phone}`;
+        if (sentKeySet.has(dedupeKey)) {
+          skippedDuplicateCount += 1;
+          continue;
+        }
+
+        try {
+          const dispatchResult = await dispatchMessage({
+            channel,
+            toPhone: owner.user.phone,
+            message,
+            metadata: {
+              farmId: vax.farmId,
+              targetType: 'VACCINATION',
+              targetId: vax.id,
+              milestone,
+              automatic: true,
+            },
+          });
+
+          await recordAuditLog({
+            farmId: vax.farmId,
+            actorUserId: owner.user.id,
+            action: 'health.auto_vaccination_reminder_sent',
+            entityType: 'Vaccination',
+            entityId: vax.id,
+            afterData: {
+              channel: dispatchResult.channel,
+              targetType: 'VACCINATION',
+              targetId: vax.id,
+              milestone,
+              nextDueDate: nextDueStr,
+              recipientPhone: dispatchResult.recipientPhone,
+              recipientName: owner.user.fullName,
+              provider: dispatchResult.provider,
+              mode: dispatchResult.mode,
+              externalMessageId: dispatchResult.externalMessageId,
+              messagePreview: dispatchResult.message.slice(0, 240),
+            },
+          });
+
+          sentKeySet.add(dedupeKey);
+          sentCount += 1;
+          results.push({
+            vaccinationId: vax.id,
+            milestone,
+            channel: dispatchResult.channel,
+            recipientPhone: dispatchResult.recipientPhone,
+            mode: dispatchResult.mode,
+            provider: dispatchResult.provider,
+          });
+        } catch (err) {
+          console.error(
+            `[AutoVaccinationReminder] Failed for vaccination ${vax.id} (${channel}):`,
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      }
+    }
+  }
+
+  return {
+    todayStr,
+    checkedCount: dueVaccinations.length,
+    sentCount,
+    skippedDuplicateCount,
+    results,
   };
 }
