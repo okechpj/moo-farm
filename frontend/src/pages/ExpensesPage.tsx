@@ -21,6 +21,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { MpesaPasteHelper } from '../components/MpesaPasteHelper';
 import { AlertBanner, Badge, Button, Card, Input } from '../components/ui';
 import { tFmt, useT } from '../i18n/translations';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
@@ -465,11 +466,10 @@ export function ExpensesPage() {
             key={opt.days}
             type="button"
             onClick={() => setPeriodDays(opt.days)}
-            className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold ${
-              periodDays === opt.days
-                ? 'bg-[#1b6b3a] text-white'
-                : 'bg-white border border-slate-200 text-slate-700'
-            }`}
+            className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold ${periodDays === opt.days
+              ? 'bg-[#1b6b3a] text-white'
+              : 'bg-white border border-slate-200 text-slate-700'
+              }`}
           >
             {opt.label}
           </button>
@@ -533,9 +533,8 @@ export function ExpensesPage() {
               )}
             </div>
             <p
-              className={`mt-1 text-2xl font-extrabold ${
-                kpis.netCashFlowKes >= 0 ? 'text-emerald-700' : 'text-red-700'
-              }`}
+              className={`mt-1 text-2xl font-extrabold ${kpis.netCashFlowKes >= 0 ? 'text-emerald-700' : 'text-red-700'
+                }`}
             >
               {formatKes(kpis.netCashFlowKes)}
             </p>
@@ -555,8 +554,8 @@ export function ExpensesPage() {
             <p className="mt-1 text-xs text-slate-500">
               {kpis.totalLitresProduced > 0
                 ? tFmt(t.finances.kpiCostPerLitreSub, {
-                    litres: formatLitres(kpis.totalLitresProduced),
-                  })
+                  litres: formatLitres(kpis.totalLitresProduced),
+                })
                 : t.finances.kpiNoMilkYet}
             </p>
           </Card>
@@ -568,33 +567,30 @@ export function ExpensesPage() {
         <button
           type="button"
           onClick={() => setSearchParams({ tab: 'overview' })}
-          className={`shrink-0 rounded-xl px-4 py-2.5 text-sm font-bold ${
-            activeTab === 'overview'
-              ? 'bg-[#1b6b3a] text-white'
-              : 'bg-white border border-slate-200 text-slate-700'
-          }`}
+          className={`shrink-0 rounded-xl px-4 py-2.5 text-sm font-bold ${activeTab === 'overview'
+            ? 'bg-[#1b6b3a] text-white'
+            : 'bg-white border border-slate-200 text-slate-700'
+            }`}
         >
           {t.finances.tabOverview}
         </button>
         <button
           type="button"
           onClick={() => setSearchParams({ tab: 'expenses' })}
-          className={`shrink-0 rounded-xl px-4 py-2.5 text-sm font-bold ${
-            activeTab === 'expenses'
-              ? 'bg-[#1b6b3a] text-white'
-              : 'bg-white border border-slate-200 text-slate-700'
-          }`}
+          className={`shrink-0 rounded-xl px-4 py-2.5 text-sm font-bold ${activeTab === 'expenses'
+            ? 'bg-[#1b6b3a] text-white'
+            : 'bg-white border border-slate-200 text-slate-700'
+            }`}
         >
           {tFmt(t.finances.tabExpenses, { count: expenses.length })}
         </button>
         <button
           type="button"
           onClick={() => setSearchParams({ tab: 'other-income' })}
-          className={`shrink-0 rounded-xl px-4 py-2.5 text-sm font-bold ${
-            activeTab === 'other-income'
-              ? 'bg-[#1b6b3a] text-white'
-              : 'bg-white border border-slate-200 text-slate-700'
-          }`}
+          className={`shrink-0 rounded-xl px-4 py-2.5 text-sm font-bold ${activeTab === 'other-income'
+            ? 'bg-[#1b6b3a] text-white'
+            : 'bg-white border border-slate-200 text-slate-700'
+            }`}
         >
           {tFmt(t.finances.tabOtherIncome, { count: otherIncomes.length })}
         </button>
@@ -640,11 +636,10 @@ export function ExpensesPage() {
                   {t.finances.netMarginPerLitreLabel}
                 </p>
                 <p
-                  className={`mt-0.5 text-lg font-extrabold ${
-                    kpis.netMarginPerLitreKes !== null && kpis.netMarginPerLitreKes < 0
-                      ? 'text-red-700'
-                      : 'text-[#1b6b3a]'
-                  }`}
+                  className={`mt-0.5 text-lg font-extrabold ${kpis.netMarginPerLitreKes !== null && kpis.netMarginPerLitreKes < 0
+                    ? 'text-red-700'
+                    : 'text-[#1b6b3a]'
+                    }`}
                 >
                   {kpis.netMarginPerLitreKes !== null
                     ? `${formatKes(kpis.netMarginPerLitreKes)}/L`
@@ -782,9 +777,8 @@ export function ExpensesPage() {
                           {t.finances.perAnimalNetProfit}
                         </p>
                         <p
-                          className={`text-sm font-extrabold ${
-                            row.netDirectProfitKes >= 0 ? 'text-emerald-700' : 'text-red-700'
-                          }`}
+                          className={`text-sm font-extrabold ${row.netDirectProfitKes >= 0 ? 'text-emerald-700' : 'text-red-700'
+                            }`}
                         >
                           {formatKes(row.netDirectProfitKes)}
                         </p>
@@ -810,11 +804,10 @@ export function ExpensesPage() {
             <button
               type="button"
               onClick={() => setCategoryFilter('ALL')}
-              className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ${
-                categoryFilter === 'ALL'
-                  ? 'bg-[#1b6b3a] text-white'
-                  : 'bg-white border border-slate-200 text-slate-700'
-              }`}
+              className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ${categoryFilter === 'ALL'
+                ? 'bg-[#1b6b3a] text-white'
+                : 'bg-white border border-slate-200 text-slate-700'
+                }`}
             >
               {t.finances.allCategoriesFilter}
             </button>
@@ -823,11 +816,10 @@ export function ExpensesPage() {
                 key={cat}
                 type="button"
                 onClick={() => setCategoryFilter(cat)}
-                className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ${
-                  categoryFilter === cat
-                    ? 'bg-[#1b6b3a] text-white'
-                    : 'bg-white border border-slate-200 text-slate-700'
-                }`}
+                className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ${categoryFilter === cat
+                  ? 'bg-[#1b6b3a] text-white'
+                  : 'bg-white border border-slate-200 text-slate-700'
+                  }`}
               >
                 {t.statuses.expenseCategory[cat]}
               </button>
@@ -1038,6 +1030,16 @@ export function ExpensesPage() {
                 required
               />
 
+              <MpesaPasteHelper
+                onParsed={(parsed) => {
+                  setExpAmount(String(parsed.amountKes));
+                  if (parsed.referenceCode) setExpRef(parsed.referenceCode);
+                  if (parsed.date) setExpDate(parsed.date);
+                  if (parsed.counterparty && !expVendor) setExpVendor(parsed.counterparty);
+                  setExpMethod('MPESA');
+                }}
+              />
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Input
                   label={t.finances.amountKesLabel}
@@ -1069,11 +1071,10 @@ export function ExpensesPage() {
                       key={m}
                       type="button"
                       onClick={() => setExpMethod(m)}
-                      className={`min-h-[44px] rounded-xl border-2 text-xs sm:text-sm font-bold ${
-                        expMethod === m
-                          ? 'border-[#1b6b3a] bg-[#e6f2ea] text-[#14532d]'
-                          : 'border-slate-200 bg-white text-slate-700'
-                      }`}
+                      className={`min-h-[44px] rounded-xl border-2 text-xs sm:text-sm font-bold ${expMethod === m
+                        ? 'border-[#1b6b3a] bg-[#e6f2ea] text-[#14532d]'
+                        : 'border-slate-200 bg-white text-slate-700'
+                        }`}
                     >
                       {t.statuses.paymentMethod[m]}
                     </button>
@@ -1190,6 +1191,16 @@ export function ExpensesPage() {
                 required
               />
 
+              <MpesaPasteHelper
+                onParsed={(parsed) => {
+                  setExpAmount(String(parsed.amountKes));
+                  if (parsed.referenceCode) setExpRef(parsed.referenceCode);
+                  if (parsed.date) setExpDate(parsed.date);
+                  if (parsed.counterparty && !expVendor) setExpVendor(parsed.counterparty);
+                  setExpMethod('MPESA');
+                }}
+              />
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Input
                   label={t.finances.amountKesLabel}
@@ -1221,11 +1232,10 @@ export function ExpensesPage() {
                       key={m}
                       type="button"
                       onClick={() => setIncMethod(m)}
-                      className={`min-h-[44px] rounded-xl border-2 text-xs sm:text-sm font-bold ${
-                        incMethod === m
-                          ? 'border-[#1b6b3a] bg-[#e6f2ea] text-[#14532d]'
-                          : 'border-slate-200 bg-white text-slate-700'
-                      }`}
+                      className={`min-h-[44px] rounded-xl border-2 text-xs sm:text-sm font-bold ${incMethod === m
+                        ? 'border-[#1b6b3a] bg-[#e6f2ea] text-[#14532d]'
+                        : 'border-slate-200 bg-white text-slate-700'
+                        }`}
                     >
                       {t.statuses.paymentMethod[m]}
                     </button>

@@ -6,9 +6,13 @@ import {
   Archive,
   Check,
   Copy,
+  Download,
+  Phone,
   Plus,
   Shield,
+  Stethoscope,
   Trash2,
+  Upload,
   UserMinus,
   UserPlus,
   X,
@@ -22,9 +26,13 @@ import { useAuthStore } from '../stores/authStore';
 import {
   AuditLogItem,
   CreatedInvitationResponse,
+  FarmBackupPayload,
+  FarmContactItem,
+  FarmContactRole,
   FarmInvitationItem,
   FarmMemberItem,
   FarmMembership,
+  FarmRestoreResult,
   UserProfile,
 } from '../types/api';
 
@@ -48,6 +56,120 @@ export function SettingsPage() {
   const canManageFarm = perms.has('farm.manage');
   const canManageUsers = perms.has('users.manage');
   const canViewAudit = perms.has('audit.view');
+
+  // Vet & AI Contact Directory state
+  const [contactName, setContactName] = useState('');
+  const [contactRole, setContactRole] = useState<FarmContactRole>('VET');
+  const [contactPhone, setContactPhone] = useState('');
+  const [contactOrg, setContactOrg] = useState('');
+
+  const contactsQuery = useQuery({
+    queryKey: ['farm-contacts', farmId],
+    queryFn: () => apiRequest<{ contacts: FarmContactItem[] }>(`/farms/${farmId}/contacts`),
+    enabled: Boolean(farmId),
+  });
+
+  const saveContactMutation = useMutation({
+    mutationFn: () =>
+      apiRequest(`/farms/${farmId}/contacts`, {
+        method: 'POST',
+        body: {
+          name: contactName.trim(),
+          role: contactRole,
+          phone: contactPhone.trim(),
+          organization: contactOrg.trim() || null,
+        },
+      }),
+    onSuccess: () => {
+      setContactName('');
+      setContactPhone('');
+      setContactOrg('');
+      queryClient.invalidateQueries({ queryKey: ['farm-contacts', farmId] });
+    },
+  });
+
+  const removeContactMutation = useMutation({
+    mutationFn: (contactId: string) =>
+      apiRequest(`/farms/${farmId}/contacts/${contactId}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['farm-contacts', farmId] });
+    },
+  });
+
+  // Full Farm JSON Backup & Restore state
+  const [backupFeedback, setBackupFeedback] = useState<{
+    tone: 'success' | 'error';
+    msg: string;
+  } | null>(null);
+  const [isDownloadingBackup, setIsDownloadingBackup] = useState(false);
+
+  async function handleDownloadBackup() {
+    if (!farmId) return;
+    setBackupFeedback(null);
+    setIsDownloadingBackup(true);
+    try {
+      const backup = await apiRequest<FarmBackupPayload>(`/farms/${farmId}/backup`);
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `moo-farm-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setBackupFeedback({
+        tone: 'error',
+        msg: err instanceof ApiClientError ? err.message : t.extras.backupError,
+      });
+    } finally {
+      setIsDownloadingBackup(false);
+    }
+  }
+
+  const restoreBackupMutation = useMutation({
+    mutationFn: (payload: FarmBackupPayload) =>
+      apiRequest<FarmRestoreResult>(`/farms/${farmId}/backup/restore`, {
+        method: 'POST',
+        body: payload,
+      }),
+    onSuccess: (res) => {
+      setBackupFeedback({
+        tone: 'success',
+        msg: tFmt(t.extras.backupRestoredMsg, {
+          animals: res.restored.animals ?? 0,
+          customers: res.restored.customers ?? 0,
+          feeds: res.restored.feedItems ?? 0,
+          tasks: res.restored.farmTasks ?? 0,
+          contacts: res.restored.contacts ?? 0,
+        }),
+      });
+      queryClient.invalidateQueries();
+    },
+    onError: (err) => {
+      setBackupFeedback({
+        tone: 'error',
+        msg: err instanceof ApiClientError ? err.message : t.extras.backupError,
+      });
+    },
+  });
+
+  function handleRestoreFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result ?? '')) as FarmBackupPayload;
+        restoreBackupMutation.mutate(parsed);
+      } catch {
+        setBackupFeedback({ tone: 'error', msg: t.extras.backupError });
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  }
 
   const defaultTab: TabKey = canManageFarm ? 'farm' : 'account';
   const requestedTab = searchParams.get('tab') as TabKey | null;
@@ -505,6 +627,138 @@ export function SettingsPage() {
                 <Archive className="h-4 w-4" />
                 {t.settings.archiveFarmBtn}
               </Button>
+            </div>
+          </Card>
+
+          {/* Vet & AI Contact Directory */}
+          <Card className="space-y-4">
+            <div className="flex items-center gap-2">
+              <Stethoscope className="h-5 w-5 text-[#1b6b3a]" />
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">{t.extras.contactsTitle}</h2>
+                <p className="text-xs text-slate-600">{t.extras.contactsSubtitle}</p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveContactMutation.mutate();
+              }}
+              className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+            >
+              <Input
+                label={t.extras.contactNameLabel}
+                placeholder="Dr. Kamau"
+                value={contactName}
+                onChange={(e) => setContactName(e.target.value)}
+                required
+              />
+              <div>
+                <label className="block text-sm font-semibold text-slate-800 mb-1">
+                  {t.extras.contactRoleLabel}
+                </label>
+                <select
+                  value={contactRole}
+                  onChange={(e) => setContactRole(e.target.value as FarmContactRole)}
+                  className="w-full min-h-[48px] rounded-xl border-2 border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900"
+                >
+                  <option value="VET">Veterinarian</option>
+                  <option value="AI_TECHNICIAN">AI Technician</option>
+                  <option value="AGROVET">Agrovet</option>
+                  <option value="TRANSPORTER">Transporter</option>
+                  <option value="OTHER">Other</option>
+                </select>
+              </div>
+              <Input
+                label={t.customers.phoneLabel}
+                type="tel"
+                placeholder="0712 345 678"
+                value={contactPhone}
+                onChange={(e) => setContactPhone(e.target.value)}
+                required
+              />
+              <Input
+                label={t.extras.contactOrgLabel}
+                placeholder="Kiambu Vet Clinic"
+                value={contactOrg}
+                onChange={(e) => setContactOrg(e.target.value)}
+              />
+              <div className="sm:col-span-2">
+                <Button type="submit" loading={saveContactMutation.isPending}>
+                  <Plus className="h-4 w-4" />
+                  {t.extras.addContactBtn}
+                </Button>
+              </div>
+            </form>
+
+            {(contactsQuery.data?.contacts?.length ?? 0) === 0 ? (
+              <p className="text-sm text-slate-500">{t.extras.noContacts}</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {contactsQuery.data?.contacts.map((ct) => (
+                  <div
+                    key={ct.id}
+                    className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-slate-900 text-sm">{ct.name}</span>
+                        <Badge tone="blue">{ct.role}</Badge>
+                      </div>
+                      <p className="text-xs text-slate-600">
+                        <a
+                          href={`tel:${ct.phone}`}
+                          className="inline-flex items-center gap-1 font-semibold text-[#1b6b3a] hover:underline"
+                        >
+                          <Phone className="h-3 w-3" />
+                          {ct.phone}
+                        </a>
+                        {ct.organization ? ` • ${ct.organization}` : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeContactMutation.mutate(ct.id)}
+                      className="rounded-lg p-1.5 text-slate-400 hover:text-red-600"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          {/* Full Farm Data Backup & Restore */}
+          <Card className="space-y-3">
+            <h2 className="text-lg font-bold text-slate-900">{t.extras.backupTitle}</h2>
+            <p className="text-sm text-slate-600">{t.extras.backupSubtitle}</p>
+
+            {backupFeedback && (
+              <AlertBanner tone={backupFeedback.tone} message={backupFeedback.msg} />
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                loading={isDownloadingBackup}
+                onClick={() => void handleDownloadBackup()}
+              >
+                <Download className="h-4 w-4" />
+                {t.extras.downloadBackupBtn}
+              </Button>
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border-2 border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50">
+                <Upload className="h-4 w-4 text-[#1b6b3a]" />
+                {t.extras.restoreBackupBtn}
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  className="hidden"
+                  onChange={handleRestoreFileSelected}
+                />
+              </label>
             </div>
           </Card>
         </div>

@@ -1,14 +1,42 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Archive, ArrowLeft, Droplets, Edit3, Moon, Sun, X } from 'lucide-react';
+import {
+  Archive,
+  ArrowLeft,
+  Camera,
+  Droplets,
+  Edit3,
+  Mic,
+  Moon,
+  Square,
+  Sun,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { AlertBanner, Badge, Button, Card, InitialsAvatar, Input } from '../components/ui';
 import { tFmt, useT } from '../i18n/translations';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
 import { formatKes, formatLitres, formatNairobiDate } from '../lib/formatters';
 import { executeOfflineAwareMutation, patchCachedEndpoint } from '../lib/syncEngine';
 import { useAuthStore } from '../stores/authStore';
-import { AnimalDetailItem, AnimalItem, AnimalOrigin, AnimalStatus } from '../types/api';
+import {
+  AnimalDetailItem,
+  AnimalItem,
+  AnimalOrigin,
+  AnimalStatus,
+  FarmAttachmentItem,
+} from '../types/api';
 
 const STATUS_TONES: { value: AnimalStatus; tone: 'green' | 'amber' | 'blue' | 'slate' | 'red' }[] = [
   { value: 'MILKING', tone: 'green' },
@@ -43,6 +71,115 @@ export function CowDetailPage() {
     tone: 'success' | 'info' | 'error';
     msg: string;
   } | null>(null);
+
+  // Photo & Voice Note attachments state
+  const [attTitle, setAttTitle] = useState('');
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
+  const [recordedAudioMime, setRecordedAudioMime] = useState<string>('audio/webm');
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+
+  const attachmentsQuery = useQuery({
+    queryKey: ['animal-attachments', farmId, animalId],
+    queryFn: () =>
+      apiRequest<{ attachments: FarmAttachmentItem[] }>(
+        `/farms/${farmId}/attachments?targetType=ANIMAL&targetId=${animalId}`,
+      ),
+    enabled: Boolean(farmId) && Boolean(animalId),
+  });
+
+  const addAttachmentMutation = useMutation({
+    mutationFn: (payload: {
+      category: 'PHOTO' | 'VOICE_NOTE';
+      title: string;
+      mimeType: string;
+      dataUrl: string;
+    }) =>
+      apiRequest<{ attachment: FarmAttachmentItem }>(`/farms/${farmId}/attachments`, {
+        method: 'POST',
+        body: {
+          targetType: 'ANIMAL',
+          targetId: animalId,
+          ...payload,
+        },
+      }),
+    onSuccess: () => {
+      setAttTitle('');
+      setRecordedAudioUrl(null);
+      queryClient.invalidateQueries({ queryKey: ['animal-attachments', farmId, animalId] });
+    },
+    onError: (err) => {
+      setPageFeedback({
+        tone: 'error',
+        msg: err instanceof ApiClientError ? err.message : 'Could not save attachment.',
+      });
+    },
+  });
+
+  const removeAttachmentMutation = useMutation({
+    mutationFn: (attachmentId: string) =>
+      apiRequest(`/farms/${farmId}/attachments/${attachmentId}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['animal-attachments', farmId, animalId] });
+    },
+  });
+
+  function handlePhotoSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      addAttachmentMutation.mutate({
+        category: 'PHOTO',
+        title: attTitle.trim() || file.name,
+        mimeType: file.type || 'image/jpeg',
+        dataUrl,
+      });
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  }
+
+  async function startVoiceRecording() {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setPageFeedback({ tone: 'error', msg: t.extras.voiceUnsupported });
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        const mime = recorder.mimeType || 'audio/webm';
+        const blob = new Blob(audioChunksRef.current, { type: mime });
+        stream.getTracks().forEach((tr) => tr.stop());
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') {
+            setRecordedAudioMime(mime);
+            setRecordedAudioUrl(reader.result);
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecording(true);
+    } catch {
+      setPageFeedback({ tone: 'error', msg: t.extras.voiceUnsupported });
+    }
+  }
+
+  function stopVoiceRecording() {
+    mediaRecorderRef.current?.stop();
+    setIsRecording(false);
+  }
 
   // Edit form fields
   const [name, setName] = useState('');
@@ -410,23 +547,80 @@ export function CowDetailPage() {
         </div>
 
         {recentMilk.length > 0 && (
-          <div className="grid grid-cols-3 gap-2.5 text-center">
-            <div className="rounded-xl bg-[#f6f9f4] p-3">
-              <p className="text-xs font-semibold text-slate-500">{t.cows.recentSessionsLabel}</p>
-              <p className="mt-0.5 text-lg font-extrabold text-slate-900">{recentMilk.length}</p>
+          <div className="space-y-4">
+            <div className="grid grid-cols-3 gap-2.5 text-center">
+              <div className="rounded-xl bg-[#f6f9f4] p-3">
+                <p className="text-xs font-semibold text-slate-500">{t.cows.recentSessionsLabel}</p>
+                <p className="mt-0.5 text-lg font-extrabold text-slate-900">{recentMilk.length}</p>
+              </div>
+              <div className="rounded-xl bg-[#f6f9f4] p-3">
+                <p className="text-xs font-semibold text-slate-500">{t.cows.recentTotalLabel}</p>
+                <p className="mt-0.5 text-lg font-extrabold text-[#1b6b3a]">
+                  {formatLitres(recentTotalLitres)}
+                </p>
+              </div>
+              <div className="rounded-xl bg-[#f6f9f4] p-3">
+                <p className="text-xs font-semibold text-slate-500">{t.cows.avgPerSessionLabel}</p>
+                <p className="mt-0.5 text-lg font-extrabold text-slate-900">
+                  {formatLitres(avgPerSessionLitres)}
+                </p>
+              </div>
             </div>
-            <div className="rounded-xl bg-[#f6f9f4] p-3">
-              <p className="text-xs font-semibold text-slate-500">{t.cows.recentTotalLabel}</p>
-              <p className="mt-0.5 text-lg font-extrabold text-[#1b6b3a]">
-                {formatLitres(recentTotalLitres)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-[#f6f9f4] p-3">
-              <p className="text-xs font-semibold text-slate-500">{t.cows.avgPerSessionLabel}</p>
-              <p className="mt-0.5 text-lg font-extrabold text-slate-900">
-                {formatLitres(avgPerSessionLitres)}
-              </p>
-            </div>
+
+            {(() => {
+              const byDate = new Map<string, number>();
+              for (const rec of recentMilk) {
+                byDate.set(rec.recordDate, (byDate.get(rec.recordDate) ?? 0) + rec.quantityLitres);
+              }
+              const sortedDates = Array.from(byDate.keys()).sort((a, b) => a.localeCompare(b));
+              const curveData = sortedDates.map((d, idx) => {
+                const start = Math.max(0, idx - 6);
+                const slice = sortedDates.slice(start, idx + 1);
+                const avg =
+                  slice.reduce((sum, key) => sum + (byDate.get(key) ?? 0), 0) / slice.length;
+                return {
+                  date: d.slice(5),
+                  dailyLitres: Number((byDate.get(d) ?? 0).toFixed(2)),
+                  rollingAvgLitres: Number(avg.toFixed(2)),
+                };
+              });
+              if (curveData.length < 2) return null;
+              return (
+                <div className="pt-2">
+                  <p className="text-xs font-bold text-slate-700 mb-2">
+                    {t.extras.lactationCurveTitle}
+                  </p>
+                  <div className="h-52 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={curveData}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                        <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                        <YAxis tick={{ fontSize: 11 }} />
+                        <Tooltip />
+                        <Legend wrapperStyle={{ fontSize: '12px' }} />
+                        <Line
+                          type="monotone"
+                          dataKey="dailyLitres"
+                          name={t.extras.lactationDailyLabel}
+                          stroke="#1b6b3a"
+                          strokeWidth={2}
+                          dot={{ r: 3 }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="rollingAvgLitres"
+                          name={t.extras.lactationAvgLabel}
+                          stroke="#0284c7"
+                          strokeWidth={2}
+                          strokeDasharray="4 4"
+                          dot={false}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -481,6 +675,110 @@ export function CowDetailPage() {
                   </p>
                   {rec.notes && <p className="mt-0.5 text-xs text-slate-600">{rec.notes}</p>}
                 </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {/* Photos & Voice Notes Card */}
+      <Card className="space-y-4">
+        <div>
+          <h2 className="text-base font-bold text-slate-900">{t.extras.attachmentsTitle}</h2>
+          <p className="text-xs text-slate-500">{t.extras.attachmentsSubtitle}</p>
+        </div>
+
+        <div className="space-y-3 rounded-xl bg-[#f6f9f4] p-3.5">
+          <Input
+            label={t.extras.attachmentTitlePlaceholder}
+            placeholder={t.extras.attachmentTitlePlaceholder}
+            value={attTitle}
+            onChange={(e) => setAttTitle(e.target.value)}
+          />
+          <div className="flex flex-wrap gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50">
+              <Camera className="h-4 w-4 text-[#1b6b3a]" />
+              {t.extras.addPhotoBtn}
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={handlePhotoSelected}
+              />
+            </label>
+
+            {!isRecording ? (
+              <Button
+                type="button"
+                size="md"
+                variant="outline"
+                onClick={() => void startVoiceRecording()}
+              >
+                <Mic className="h-4 w-4 text-red-600" />
+                {t.extras.recordVoiceBtn}
+              </Button>
+            ) : (
+              <Button type="button" size="md" variant="danger" onClick={stopVoiceRecording}>
+                <Square className="h-4 w-4" />
+                {t.extras.stopRecordingBtn}
+              </Button>
+            )}
+          </div>
+
+          {recordedAudioUrl && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-white p-2.5 border border-slate-200">
+              <audio controls src={recordedAudioUrl} className="h-8 flex-1" />
+              <Button
+                type="button"
+                size="md"
+                loading={addAttachmentMutation.isPending}
+                onClick={() =>
+                  addAttachmentMutation.mutate({
+                    category: 'VOICE_NOTE',
+                    title: attTitle.trim() || 'Voice Note',
+                    mimeType: recordedAudioMime,
+                    dataUrl: recordedAudioUrl,
+                  })
+                }
+              >
+                {t.extras.saveVoiceBtn}
+              </Button>
+            </div>
+          )}
+        </div>
+
+        {(attachmentsQuery.data?.attachments?.length ?? 0) === 0 ? (
+          <p className="text-sm text-slate-500">{t.extras.noAttachments}</p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {attachmentsQuery.data?.attachments.map((att) => (
+              <div
+                key={att.id}
+                className="rounded-xl border border-slate-200 bg-white p-3 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-slate-900 truncate">{att.title}</p>
+                  <button
+                    type="button"
+                    aria-label={t.common.close}
+                    onClick={() => removeAttachmentMutation.mutate(att.id)}
+                    className="rounded-lg p-1 text-slate-400 hover:text-red-600"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+                {att.category === 'PHOTO' ? (
+                  <img
+                    src={att.dataUrl}
+                    alt={att.title}
+                    className="w-full h-40 object-cover rounded-lg border border-slate-100"
+                  />
+                ) : (
+                  <audio controls src={att.dataUrl} className="w-full h-9" />
+                )}
+                <p className="text-[11px] text-slate-500">
+                  {att.recordedBy} • {formatNairobiDate(att.createdAt, locale)}
+                </p>
               </div>
             ))}
           </div>

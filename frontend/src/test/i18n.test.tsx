@@ -274,12 +274,20 @@ describe('Kiswahili / English i18n & PATCH /auth/me Sync', () => {
       user: { ...OWNER_SESSION.user, preferredLocale: 'sw' },
     });
 
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        success: true,
-        data: {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).includes('/weather')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ success: true, data: { logs: [] } }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          data: {
           farm: { ...OWNER_SESSION.memberships[0].farm, activeMembersCount: 2 },
           viewer: {
             roleCode: 'FARM_OWNER',
@@ -345,7 +353,8 @@ describe('Kiswahili / English i18n & PATCH /auth/me Sync', () => {
           ],
         },
       }),
-    } as Response);
+    } as Response;
+    });
 
     renderWithProviders(<DashboardPage />);
 

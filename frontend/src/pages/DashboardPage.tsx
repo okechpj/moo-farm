@@ -1,16 +1,18 @@
-import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   Activity,
   Banknote,
   Calendar,
+  CloudRain,
   Droplets,
   MapPin,
   Plus,
   Truck,
   UserPlus,
 } from 'lucide-react';
-import { AlertBanner, Badge, Card, InitialsAvatar } from '../components/ui';
+import { AlertBanner, Badge, Button, Card, InitialsAvatar, Input } from '../components/ui';
 import { tFmt, useT } from '../i18n/translations';
 import { apiRequest } from '../lib/apiClient';
 import {
@@ -21,14 +23,45 @@ import {
   formatNairobiDateTime,
 } from '../lib/formatters';
 import { useAuthStore } from '../stores/authStore';
-import { FarmDashboardData } from '../types/api';
+import { FarmDashboardData, WeatherCondition, WeatherLogItem } from '../types/api';
 
 export function DashboardPage() {
   const t = useT();
   const locale = useAuthStore((s) => s.locale);
   const isOnline = useAuthStore((s) => s.isOnline);
+  const queryClient = useQueryClient();
   const activeMembership = useAuthStore((s) => s.getActiveMembership());
   const farmId = activeMembership?.farmId;
+
+  const [weatherCondition, setWeatherCondition] = useState<WeatherCondition>('SUNNY');
+  const [weatherRainfall, setWeatherRainfall] = useState('');
+  const [weatherTemp, setWeatherTemp] = useState('');
+  const [weatherNotes, setWeatherNotes] = useState('');
+
+  const weatherQuery = useQuery({
+    queryKey: ['farm-weather', farmId],
+    queryFn: () => apiRequest<{ logs: WeatherLogItem[] }>(`/farms/${farmId}/weather`),
+    enabled: Boolean(farmId),
+  });
+
+  const logWeatherMutation = useMutation({
+    mutationFn: () =>
+      apiRequest(`/farms/${farmId}/weather`, {
+        method: 'POST',
+        body: {
+          condition: weatherCondition,
+          rainfallMm: weatherRainfall !== '' ? Number(weatherRainfall) : null,
+          temperatureC: weatherTemp !== '' ? Number(weatherTemp) : null,
+          notes: weatherNotes.trim() || null,
+        },
+      }),
+    onSuccess: () => {
+      setWeatherRainfall('');
+      setWeatherTemp('');
+      setWeatherNotes('');
+      queryClient.invalidateQueries({ queryKey: ['farm-weather', farmId] });
+    },
+  });
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['farm-dashboard', farmId],
@@ -406,6 +439,85 @@ export function DashboardPage() {
           )}
         </Card>
       )}
+
+      {/* Weather & Rainfall Notes */}
+      <Card className="space-y-4">
+        <div className="flex items-center gap-2">
+          <CloudRain className="h-5 w-5 text-sky-600" />
+          <h2 className="text-base font-bold text-slate-900">{t.extras.weatherTitle}</h2>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            logWeatherMutation.mutate();
+          }}
+          className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end"
+        >
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              {t.extras.weatherConditionLabel}
+            </label>
+            <select
+              value={weatherCondition}
+              onChange={(e) => setWeatherCondition(e.target.value as WeatherCondition)}
+              className="w-full min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900"
+            >
+              {(['SUNNY', 'CLOUDY', 'RAINY', 'STORMY', 'DRY'] as const).map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+          <Input
+            label={t.extras.rainfallMmLabel}
+            type="number"
+            step="0.1"
+            min="0"
+            placeholder="0"
+            value={weatherRainfall}
+            onChange={(e) => setWeatherRainfall(e.target.value)}
+          />
+          <Input
+            label={t.extras.weatherTempLabel}
+            type="number"
+            step="0.5"
+            placeholder="24"
+            value={weatherTemp}
+            onChange={(e) => setWeatherTemp(e.target.value)}
+          />
+          <Button type="submit" loading={logWeatherMutation.isPending}>
+            {t.extras.logWeatherBtn}
+          </Button>
+          <div className="sm:col-span-4">
+            <Input
+              label={t.health.notesLabel}
+              placeholder={t.extras.weatherNotesPlaceholder}
+              value={weatherNotes}
+              onChange={(e) => setWeatherNotes(e.target.value)}
+            />
+          </div>
+        </form>
+
+        {(weatherQuery.data?.logs?.length ?? 0) === 0 ? (
+          <p className="text-xs text-slate-500">{t.extras.noWeatherLogs}</p>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {weatherQuery.data?.logs.slice(0, 4).map((w) => (
+              <div key={w.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <span className="font-bold text-slate-900">{w.condition}</span>
+                  {w.rainfallMm !== null && ` • ${w.rainfallMm} mm`}
+                  {w.temperatureC !== null && ` • ${w.temperatureC}°C`}
+                  {w.notes && <p className="text-slate-600">{w.notes}</p>}
+                </div>
+                <span className="text-slate-500">{formatNairobiDate(w.date, locale)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

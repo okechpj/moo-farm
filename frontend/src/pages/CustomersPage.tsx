@@ -14,6 +14,7 @@ import {
   Truck,
   X,
 } from 'lucide-react';
+import { MpesaPasteHelper } from '../components/MpesaPasteHelper';
 import { AlertBanner, Badge, Button, Card, InitialsAvatar, Input } from '../components/ui';
 import { tFmt, useT } from '../i18n/translations';
 import { ApiClientError, apiRequest } from '../lib/apiClient';
@@ -1221,6 +1222,15 @@ export function CustomersPage() {
                     ))}
                   </select>
                 </div>
+
+                <MpesaPasteHelper
+                  onParsed={(parsed) => {
+                    setPayAmount(String(parsed.amountKes));
+                    if (parsed.referenceCode) setPayRef(parsed.referenceCode);
+                    if (parsed.date) setPayDate(parsed.date);
+                    setPayMethod('MPESA');
+                  }}
+                />
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <Input

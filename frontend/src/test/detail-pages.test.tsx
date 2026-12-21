@@ -337,19 +337,28 @@ describe('Cow & Customer Detail Pages', () => {
   it('hides purchase price and owner-only actions on CowDetailPage for an assistant', async () => {
     useAuthStore.getState().setSession(ASSISTANT_SESSION);
 
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        success: true,
-        data: {
-          animal: {
-            ...SAMPLE_ANIMAL_DETAIL,
-            purchasePriceKes: null,
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).includes('/attachments')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ success: true, data: { attachments: [] } }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          data: {
+            animal: {
+              ...SAMPLE_ANIMAL_DETAIL,
+              purchasePriceKes: null,
+            },
           },
-        },
-      }),
-    } as Response);
+        }),
+      } as Response;
+    });
 
     renderRoutes(['/cows/cow-1']);
 

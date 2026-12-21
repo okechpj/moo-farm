@@ -1177,3 +1177,54 @@ export interface TasksSummaryData {
     roleCode: RoleCode;
   }[];
 }
+
+export type WeatherCondition = 'SUNNY' | 'CLOUDY' | 'RAINY' | 'STORMY' | 'DRY';
+export type FarmContactRole = 'VET' | 'AI_TECHNICIAN' | 'AGROVET' | 'TRANSPORTER' | 'OTHER';
+export type AttachmentCategory = 'PHOTO' | 'VOICE_NOTE';
+export type AttachmentTargetType = 'ANIMAL' | 'HEALTH' | 'BREEDING' | 'FARM';
+
+export interface WeatherLogItem {
+  id: string;
+  date: string;
+  condition: WeatherCondition;
+  rainfallMm: number | null;
+  temperatureC: number | null;
+  notes: string | null;
+  recordedBy: string;
+  createdAt: string;
+}
+
+export interface FarmContactItem {
+  id: string;
+  name: string;
+  role: FarmContactRole;
+  phone: string;
+  organization: string | null;
+  location: string | null;
+  notes: string | null;
+  createdAt: string;
+}
+
+export interface FarmAttachmentItem {
+  id: string;
+  targetType: AttachmentTargetType;
+  targetId: string | null;
+  category: AttachmentCategory;
+  title: string;
+  mimeType: string;
+  dataUrl: string;
+  notes: string | null;
+  recordedBy: string;
+  createdAt: string;
+}
+
+export interface FarmBackupPayload {
+  backupVersion: number;
+  exportedAt: string;
+  counts: Record<string, number>;
+  data: Record<string, unknown[]>;
+}
+
+export interface FarmRestoreResult {
+  restored: Record<string, number>;
+}
