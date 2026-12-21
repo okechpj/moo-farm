@@ -1097,6 +1097,8 @@ const en = {
       'Language switched locally — will sync to your account when back online.',
     localeSaveError: 'Language switched on this device, but could not sync to server.',
     myPermissionsTitle: 'My Permissions on {farm}',
+    myPermissionsSubtitle:
+      'What you are allowed to view and manage on this farm based on your role.',
   },
   upcoming: {
     accessRestricted: 'Access Restricted',
@@ -2224,6 +2226,8 @@ const sw: TranslationDict = {
     localeSaveError:
       'Lugha imebadilishwa kwenye kifaa hiki, lakini haikuweza kusawazishwa na seva.',
     myPermissionsTitle: 'Ruhusa Zangu katika {farm}',
+    myPermissionsSubtitle:
+      'Unachoruhusiwa kuona na kusimamia katika shamba hili kulingana na jukumu lako.',
   },
   upcoming: {
     accessRestricted: 'Ufikiaji Umezuiwa',

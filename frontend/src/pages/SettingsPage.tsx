@@ -934,6 +934,7 @@ export function SettingsPage() {
                 farm: activeMembership?.farm.name ?? '',
               })}
             </h3>
+            <p className="mt-1 text-xs text-slate-500">{t.settings.myPermissionsSubtitle}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {activeMembership?.permissions.map((perm) => (
                 <Badge key={perm} tone="slate">
