@@ -5,8 +5,12 @@ import {
   ArrowLeft,
   Ban,
   Banknote,
+  Bell,
   Edit3,
+  ExternalLink,
+  FileText,
   MapPin,
+  MessageSquare,
   Phone,
   Truck,
   X,
@@ -23,13 +27,18 @@ import {
 import { executeOfflineAwareMutation, patchCachedEndpoint } from '../lib/syncEngine';
 import { useAuthStore } from '../stores/authStore';
 import {
+  CustomerDeliveryFrequency,
   CustomerDetailItem,
   CustomerItem,
+  CustomerMessageTargetType,
+  CustomerMessagingStatusData,
   CustomerRecentDeliveryItem,
   CustomerStatementData,
   CustomerStatus,
   DeliveryStatus,
+  MessagingChannel,
   PaymentMethod,
+  SendCustomerMessageResult,
 } from '../types/api';
 
 type DetailTab = 'deliveries' | 'statement';
@@ -77,7 +86,10 @@ export function CustomerDetailPage() {
   const [custPhone, setCustPhone] = useState('');
   const [custLocation, setCustLocation] = useState('');
   const [custPrice, setCustPrice] = useState('60');
+  const [custDeliveryFrequency, setCustDeliveryFrequency] =
+    useState<CustomerDeliveryFrequency>('DAILY');
   const [custExpected, setCustExpected] = useState('2');
+  const [custExpectedWeekly, setCustExpectedWeekly] = useState('14');
   const [custNotes, setCustNotes] = useState('');
   const [custStatus, setCustStatus] = useState<CustomerStatus>('ACTIVE');
   const [custError, setCustError] = useState<string | null>(null);
@@ -87,7 +99,11 @@ export function CustomerDetailPage() {
     setCustPhone(current.phone);
     setCustLocation(current.location ?? '');
     setCustPrice(String(current.agreedPricePerLitre));
+    setCustDeliveryFrequency(current.deliveryFrequency ?? 'DAILY');
     setCustExpected(String(current.expectedDailyLitres));
+    setCustExpectedWeekly(
+      String(current.expectedWeeklyLitres ?? Number((current.expectedDailyLitres * 7).toFixed(2))),
+    );
     setCustNotes(current.agreementNotes ?? '');
     setCustStatus(current.status);
     setCustError(null);
@@ -97,12 +113,20 @@ export function CustomerDetailPage() {
   const updateCustomerMutation = useMutation({
     mutationFn: () => {
       if (!customer) throw new Error('Customer not loaded');
+      const weeklyVal = Number(custExpectedWeekly || 0);
+      const dailyVal =
+        custDeliveryFrequency === 'WEEKLY'
+          ? Number((weeklyVal / 7).toFixed(2))
+          : Number(custExpected || 0);
       const body = {
         name: custName.trim(),
         phone: custPhone.trim(),
         location: custLocation.trim() || null,
         agreedPricePerLitre: Number(custPrice),
-        expectedDailyLitres: Number(custExpected || 0),
+        deliveryFrequency: custDeliveryFrequency,
+        expectedDailyLitres: dailyVal,
+        expectedWeeklyLitres:
+          custDeliveryFrequency === 'WEEKLY' ? weeklyVal : Number((dailyVal * 7).toFixed(2)),
         agreementNotes: custNotes.trim() || null,
         status: custStatus,
       };
@@ -176,6 +200,68 @@ export function CustomerDetailPage() {
     },
     onError: (err) => {
       setCustError(err instanceof ApiClientError ? err.message : t.customers.customerSaveError);
+    },
+  });
+
+  // Customer SMS / WhatsApp Modal
+  const [msgModalOpen, setMsgModalOpen] = useState(false);
+  const [msgTargetType, setMsgTargetType] =
+    useState<CustomerMessageTargetType>('STATEMENT');
+  const [msgPaymentId, setMsgPaymentId] = useState<string | undefined>(undefined);
+  const [msgChannel, setMsgChannel] = useState<MessagingChannel>('WHATSAPP');
+  const [msgLocale, setMsgLocale] = useState<'en' | 'sw'>(locale);
+  const [msgCustomText, setMsgCustomText] = useState('');
+  const [msgError, setMsgError] = useState<string | null>(null);
+  const [msgResult, setMsgResult] = useState<SendCustomerMessageResult | null>(null);
+
+  const msgStatusQuery = useQuery({
+    queryKey: ['customer-messaging-status', farmId, customerId],
+    queryFn: () =>
+      apiRequest<CustomerMessagingStatusData>(
+        `/farms/${farmId}/customers/reminders/status?customerId=${customerId}`,
+      ),
+    enabled: Boolean(farmId) && Boolean(customerId) && msgModalOpen,
+  });
+
+  function openCustomerMessageModal(
+    targetType: CustomerMessageTargetType,
+    paymentId?: string,
+  ) {
+    setMsgTargetType(targetType);
+    setMsgPaymentId(paymentId);
+    setMsgLocale(locale);
+    setMsgCustomText('');
+    setMsgError(null);
+    setMsgResult(null);
+    setMsgModalOpen(true);
+  }
+
+  const sendCustomerMessageMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ messageResult: SendCustomerMessageResult }>(
+        `/farms/${farmId}/customers/${customerId}/send-message`,
+        {
+          method: 'POST',
+          body: {
+            channel: msgChannel,
+            targetType: msgTargetType,
+            ...(msgPaymentId ? { paymentId: msgPaymentId } : {}),
+            locale: msgLocale,
+            ...(msgCustomText.trim() ? { customMessage: msgCustomText.trim() } : {}),
+          },
+        },
+      ),
+    onSuccess: (res) => {
+      setMsgError(null);
+      setMsgResult(res.messageResult);
+      queryClient.invalidateQueries({
+        queryKey: ['customer-messaging-status', farmId, customerId],
+      });
+    },
+    onError: (err) => {
+      setMsgError(
+        err instanceof ApiClientError ? err.message : t.customers.customerMessageError,
+      );
     },
   });
 
@@ -597,6 +683,31 @@ export function CustomerDetailPage() {
               {t.common.edit}
             </Button>
           )}
+
+          {canViewPayments && (
+            <>
+              <Button
+                type="button"
+                size="md"
+                variant="outline"
+                onClick={() => openCustomerMessageModal('STATEMENT')}
+              >
+                <FileText className="h-4 w-4" />
+                {t.customers.sendStatementBtn}
+              </Button>
+              {customer.balance && customer.balance.outstandingBalanceKes > 0 && (
+                <Button
+                  type="button"
+                  size="md"
+                  variant="outline"
+                  onClick={() => openCustomerMessageModal('PAYMENT_REMINDER')}
+                >
+                  <Bell className="h-4 w-4" />
+                  {t.customers.sendPaymentReminderBtn}
+                </Button>
+              )}
+            </>
+          )}
         </div>
       </Card>
 
@@ -611,9 +722,15 @@ export function CustomerDetailPage() {
             </p>
           </div>
           <div>
-            <p className="text-slate-500">{t.customers.dailyOrder}</p>
+            <p className="text-slate-500">
+              {customer.deliveryFrequency === 'WEEKLY'
+                ? t.customers.weeklyOrder
+                : t.customers.dailyOrder}
+            </p>
             <p className="mt-0.5 text-sm font-bold text-slate-900">
-              {formatLitres(customer.expectedDailyLitres)}
+              {customer.deliveryFrequency === 'WEEKLY'
+                ? formatLitres(customer.expectedWeeklyLitres ?? customer.expectedDailyLitres * 7)
+                : formatLitres(customer.expectedDailyLitres)}
             </p>
           </div>
           {customer.balance && (
@@ -796,7 +913,7 @@ export function CustomerDetailPage() {
                       {line.reference ? ` • ${line.reference}` : ''}
                     </p>
                   </div>
-                  <div className="text-right shrink-0">
+                  <div className="text-right shrink-0 space-y-1">
                     <p
                       className={`text-sm font-bold ${
                         line.type === 'PAYMENT' ? 'text-emerald-700' : 'text-slate-900'
@@ -811,6 +928,17 @@ export function CustomerDetailPage() {
                         amount: formatKes(line.runningBalanceKes),
                       })}
                     </p>
+                    {line.type === 'PAYMENT' && (
+                      <Button
+                        type="button"
+                        size="md"
+                        variant="outline"
+                        onClick={() => openCustomerMessageModal('RECEIPT', line.id)}
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        {t.customers.sendReceiptBtn}
+                      </Button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -1086,6 +1214,33 @@ export function CustomerDetailPage() {
                   onChange={(e) => setCustLocation(e.target.value)}
                 />
               </div>
+              <div className="space-y-1.5">
+                <p className="text-sm font-semibold text-slate-800">
+                  {t.customers.deliveryFrequencyLabel}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { key: 'DAILY', label: t.customers.freqDaily },
+                      { key: 'WEEKLY', label: t.customers.freqWeekly },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setCustDeliveryFrequency(opt.key)}
+                      className={`rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                        custDeliveryFrequency === opt.key
+                          ? 'border-[#1b6b3a] bg-[#e6f2ea] text-[#14532d]'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <Input
                   label={t.customers.agreedPriceLabel}
@@ -1096,15 +1251,30 @@ export function CustomerDetailPage() {
                   onChange={(e) => setCustPrice(e.target.value)}
                   required
                 />
-                <Input
-                  label={t.customers.expectedDailyLabel}
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  value={custExpected}
-                  onChange={(e) => setCustExpected(e.target.value)}
-                  required
-                />
+                {custDeliveryFrequency === 'WEEKLY' ? (
+                  <Input
+                    label={t.customers.expectedWeeklyLitresLabel}
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    value={custExpectedWeekly}
+                    onChange={(e) => setCustExpectedWeekly(e.target.value)}
+                    hint={tFmt(t.customers.weeklyEquivalentHint, {
+                      daily: formatLitres(Number(custExpectedWeekly || 0) / 7),
+                    })}
+                    required
+                  />
+                ) : (
+                  <Input
+                    label={t.customers.expectedDailyLabel}
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    value={custExpected}
+                    onChange={(e) => setCustExpected(e.target.value)}
+                    required
+                  />
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -1364,6 +1534,179 @@ export function CustomerDetailPage() {
                   }}
                 >
                   {t.customers.cancelDeliveryConfirmBtn}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Customer SMS / WhatsApp Modal */}
+      {msgModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="customer-msg-modal-title"
+            className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-white p-5 max-h-[92vh] overflow-y-auto safe-bottom"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div>
+                <h2 id="customer-msg-modal-title" className="text-lg font-extrabold text-slate-900">
+                  {t.customers.customerMessageModalTitle}
+                </h2>
+                <p className="text-xs font-semibold text-slate-600">
+                  {customer.name} ({customer.phone})
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label={t.common.close}
+                onClick={() => setMsgModalOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              {msgError && <AlertBanner tone="error" message={msgError} />}
+
+              {msgStatusQuery.data && (
+                <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700 border border-slate-200">
+                  {msgChannel === 'WHATSAPP'
+                    ? msgStatusQuery.data.capabilities.whatsappConfigured
+                      ? tFmt(t.health.reminderGatewayActive, {
+                          provider: msgStatusQuery.data.capabilities.whatsappProvider,
+                        })
+                      : t.health.reminderGatewayPreview
+                    : msgStatusQuery.data.capabilities.smsConfigured
+                      ? tFmt(t.health.reminderGatewayActive, {
+                          provider: msgStatusQuery.data.capabilities.smsProvider,
+                        })
+                      : t.health.reminderGatewayPreview}
+                </div>
+              )}
+
+              <div>
+                <p className="text-sm font-semibold text-slate-700 mb-1.5">
+                  {t.health.reminderChannelLabel}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(['WHATSAPP', 'SMS'] as const).map((ch) => (
+                    <button
+                      key={ch}
+                      type="button"
+                      onClick={() => setMsgChannel(ch)}
+                      className={`rounded-xl border px-3 py-2.5 text-sm font-bold transition-colors ${
+                        msgChannel === ch
+                          ? 'border-[#1b6b3a] bg-[#e6f2ea] text-[#14532d]'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {ch === 'WHATSAPP' ? 'WhatsApp' : 'SMS'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-sm font-semibold text-slate-700 mb-1.5">
+                  {t.health.reminderLangLabel}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { code: 'en', label: 'English' },
+                      { code: 'sw', label: 'Kiswahili' },
+                    ] as const
+                  ).map((lang) => (
+                    <button
+                      key={lang.code}
+                      type="button"
+                      onClick={() => setMsgLocale(lang.code)}
+                      className={`rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                        msgLocale === lang.code
+                          ? 'border-[#1b6b3a] bg-[#e6f2ea] text-[#14532d]'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {lang.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="customer-msg-custom"
+                  className="block text-sm font-semibold text-slate-700 mb-1"
+                >
+                  {t.health.reminderMessageLabel}
+                </label>
+                <textarea
+                  id="customer-msg-custom"
+                  rows={3}
+                  placeholder={t.customers.customerMessageCustomPlaceholder}
+                  value={msgCustomText}
+                  onChange={(e) => setMsgCustomText(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              {msgResult && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 space-y-2.5">
+                  <p className="text-xs font-bold text-emerald-900">
+                    {msgResult.mode === 'GATEWAY_SENT'
+                      ? tFmt(t.health.reminderSentSuccess, {
+                          provider: msgResult.provider,
+                          phone: msgResult.recipientPhone,
+                        })
+                      : tFmt(t.health.reminderPreviewReady, {
+                          phone: msgResult.recipientPhone,
+                        })}
+                  </p>
+                  <pre className="whitespace-pre-wrap rounded-lg bg-white p-2.5 text-xs text-slate-800 border border-emerald-100 font-sans">
+                    {msgResult.message}
+                  </pre>
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href={msgResult.whatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1b6b3a] px-3 py-2 text-xs font-bold text-white"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      {t.health.reminderOpenWhatsApp}
+                    </a>
+                    <a
+                      href={msgResult.smsUrl}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      {t.health.reminderOpenSms}
+                    </a>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="flex-1"
+                  onClick={() => setMsgModalOpen(false)}
+                >
+                  {t.common.close}
+                </Button>
+                <Button
+                  type="button"
+                  loading={sendCustomerMessageMutation.isPending}
+                  onClick={() => sendCustomerMessageMutation.mutate()}
+                  className="flex-1"
+                >
+                  <Bell className="h-4 w-4" />
+                  {t.health.reminderSendNowBtn}
                 </Button>
               </div>
             </div>

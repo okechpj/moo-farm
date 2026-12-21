@@ -284,6 +284,9 @@ export interface CustomerBalanceSummary {
   creditBalanceKes: number;
 }
 
+export type CustomerDeliveryFrequency = 'DAILY' | 'WEEKLY';
+export type CustomerMessageTargetType = 'STATEMENT' | 'RECEIPT' | 'PAYMENT_REMINDER';
+
 export interface CustomerItem {
   id: string;
   farmId: string;
@@ -292,11 +295,54 @@ export interface CustomerItem {
   location: string | null;
   agreedPricePerLitre: number;
   expectedDailyLitres: number;
+  deliveryFrequency?: CustomerDeliveryFrequency;
+  expectedWeeklyLitres?: number;
   agreementNotes: string | null;
   status: CustomerStatus;
   balance: CustomerBalanceSummary | null;
   version: number;
   _pendingSync?: boolean;
+}
+
+export interface CustomerMessageHistoryItem {
+  id: string;
+  channel: MessagingChannel;
+  targetType: CustomerMessageTargetType;
+  customerId: string | null;
+  customerName: string | null;
+  recipientPhone: string;
+  provider: string;
+  mode: 'GATEWAY_SENT' | 'PREVIEW_ONLY' | string;
+  messagePreview: string;
+  isAutomatic: boolean;
+  sentBy: string;
+  createdAt: string;
+}
+
+export interface CustomerMessagingStatusData {
+  capabilities: {
+    smsConfigured: boolean;
+    whatsappConfigured: boolean;
+    smsProvider: string;
+    whatsappProvider: string;
+  };
+  recentMessages: CustomerMessageHistoryItem[];
+}
+
+export interface SendCustomerMessageResult {
+  delivered: boolean;
+  mode: 'GATEWAY_SENT' | 'PREVIEW_ONLY';
+  provider: string;
+  channel: MessagingChannel;
+  recipientPhone: string;
+  customerId: string;
+  customerName: string;
+  targetType: CustomerMessageTargetType;
+  message: string;
+  externalMessageId: string | null;
+  whatsappUrl: string;
+  smsUrl: string;
+  sentAt: string;
 }
 
 export interface CustomerRecentDeliveryItem {

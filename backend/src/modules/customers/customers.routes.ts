@@ -11,13 +11,17 @@ import { sendSuccess } from '../../utils/response';
 import {
   createCustomerSchema,
   listCustomersQuerySchema,
+  sendCustomerMessageSchema,
   updateCustomerSchema,
 } from './customers.schema';
 import {
   createCustomer,
   getCustomerById,
+  getCustomerMessagingStatus,
   getCustomerStatement,
   listCustomers,
+  runCustomerPaymentAutoReminders,
+  sendCustomerMessage,
   updateCustomer,
 } from './customers.service';
 
@@ -56,6 +60,36 @@ customersRouter.post(
         req,
       );
       return sendSuccess(res, { customer }, 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+customersRouter.get(
+  '/reminders/status',
+  requirePermission('customers.view'),
+  async (req, res, next) => {
+    try {
+      const customerId = req.query.customerId as string | undefined;
+      const status = await getCustomerMessagingStatus(req.farmContext!.farmId, customerId);
+      return sendSuccess(res, status);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+customersRouter.post(
+  '/reminders/run-auto',
+  requirePermission('customers.manage'),
+  async (req, res, next) => {
+    try {
+      const summary = await runCustomerPaymentAutoReminders({
+        farmId: req.farmContext!.farmId,
+        actorUserId: req.user!.id,
+      });
+      return sendSuccess(res, summary);
     } catch (err) {
       next(err);
     }
@@ -110,6 +144,26 @@ customersRouter.get(
         getParamString(req.params.customerId),
       );
       return sendSuccess(res, statement);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+customersRouter.post(
+  '/:customerId/send-message',
+  requirePermission('payments.view'),
+  validate(sendCustomerMessageSchema),
+  async (req, res, next) => {
+    try {
+      const result = await sendCustomerMessage(
+        req.farmContext!.farmId,
+        getParamString(req.params.customerId),
+        req.user!.id,
+        req.body,
+        req,
+      );
+      return sendSuccess(res, { messageResult: result }, 201);
     } catch (err) {
       next(err);
     }

@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Ban,
   Banknote,
+  Bell,
   Check,
   ChevronRight,
   Edit3,
@@ -25,6 +26,7 @@ import {
 import { executeOfflineAwareMutation, patchCachedEndpoint } from '../lib/syncEngine';
 import { useAuthStore } from '../stores/authStore';
 import {
+  CustomerDeliveryFrequency,
   CustomerItem,
   CustomerStatementData,
   CustomerStatus,
@@ -421,10 +423,44 @@ export function CustomersPage() {
   const [custPhone, setCustPhone] = useState('');
   const [custLocation, setCustLocation] = useState('');
   const [custPrice, setCustPrice] = useState('60');
+  const [custDeliveryFrequency, setCustDeliveryFrequency] =
+    useState<CustomerDeliveryFrequency>('DAILY');
   const [custExpected, setCustExpected] = useState('2');
+  const [custExpectedWeekly, setCustExpectedWeekly] = useState('14');
   const [custNotes, setCustNotes] = useState('');
   const [custStatus, setCustStatus] = useState<CustomerStatus>('ACTIVE');
   const [custError, setCustError] = useState<string | null>(null);
+  const [paymentReminderFeedback, setPaymentReminderFeedback] = useState<{
+    tone: 'success' | 'info' | 'error';
+    msg: string;
+  } | null>(null);
+
+  const runPaymentRemindersMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{
+        checkedCount: number;
+        sentCount: number;
+        skippedDuplicateCount: number;
+      }>(`/farms/${farmId}/customers/reminders/run-auto`, {
+        method: 'POST',
+      }),
+    onSuccess: (res) => {
+      setPaymentReminderFeedback({
+        tone: res.sentCount > 0 ? 'success' : 'info',
+        msg: tFmt(t.customers.paymentRemindersAutoResult, {
+          checked: res.checkedCount,
+          sent: res.sentCount,
+          skipped: res.skippedDuplicateCount,
+        }),
+      });
+    },
+    onError: (err) => {
+      setPaymentReminderFeedback({
+        tone: 'error',
+        msg: err instanceof ApiClientError ? err.message : t.customers.customerMessageError,
+      });
+    },
+  });
 
   function openAddCustomer() {
     setEditingCustomer(null);
@@ -432,7 +468,9 @@ export function CustomersPage() {
     setCustPhone('');
     setCustLocation('');
     setCustPrice('60');
+    setCustDeliveryFrequency('DAILY');
     setCustExpected('2');
+    setCustExpectedWeekly('14');
     setCustNotes('');
     setCustStatus('ACTIVE');
     setCustError(null);
@@ -445,7 +483,11 @@ export function CustomersPage() {
     setCustPhone(c.phone);
     setCustLocation(c.location ?? '');
     setCustPrice(String(c.agreedPricePerLitre));
+    setCustDeliveryFrequency(c.deliveryFrequency ?? 'DAILY');
     setCustExpected(String(c.expectedDailyLitres));
+    setCustExpectedWeekly(
+      String(c.expectedWeeklyLitres ?? Number((c.expectedDailyLitres * 7).toFixed(2))),
+    );
     setCustNotes(c.agreementNotes ?? '');
     setCustStatus(c.status);
     setCustError(null);
@@ -454,12 +496,20 @@ export function CustomersPage() {
 
   const saveCustomerMutation = useMutation({
     mutationFn: () => {
+      const weeklyVal = Number(custExpectedWeekly || 0);
+      const dailyVal =
+        custDeliveryFrequency === 'WEEKLY'
+          ? Number((weeklyVal / 7).toFixed(2))
+          : Number(custExpected || 0);
       const body = {
         name: custName.trim(),
         phone: custPhone.trim(),
         location: custLocation.trim() || null,
         agreedPricePerLitre: Number(custPrice),
-        expectedDailyLitres: Number(custExpected || 0),
+        deliveryFrequency: custDeliveryFrequency,
+        expectedDailyLitres: dailyVal,
+        expectedWeeklyLitres:
+          custDeliveryFrequency === 'WEEKLY' ? weeklyVal : Number((dailyVal * 7).toFixed(2)),
         agreementNotes: custNotes.trim() || null,
         status: custStatus,
       };
@@ -716,12 +766,27 @@ export function CustomersPage() {
           <p className="text-sm text-slate-600">{t.customers.subtitle}</p>
         </div>
         {canManageCustomers && (
-          <Button type="button" onClick={openAddCustomer}>
-            <Plus className="h-5 w-5" />
-            {t.customers.addCustomer}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              loading={runPaymentRemindersMutation.isPending}
+              onClick={() => runPaymentRemindersMutation.mutate()}
+            >
+              <Bell className="h-4 w-4" />
+              {t.customers.runPaymentRemindersBtn}
+            </Button>
+            <Button type="button" onClick={openAddCustomer}>
+              <Plus className="h-5 w-5" />
+              {t.customers.addCustomer}
+            </Button>
+          </div>
         )}
       </div>
+
+      {paymentReminderFeedback && (
+        <AlertBanner tone={paymentReminderFeedback.tone} message={paymentReminderFeedback.msg} />
+      )}
 
       {/* Section Tabs */}
       <div className="flex gap-2 overflow-x-auto pb-1">
@@ -1021,9 +1086,15 @@ export function CustomersPage() {
                     </p>
                   </div>
                   <div>
-                    <p className="text-slate-500">{t.customers.dailyOrder}</p>
+                    <p className="text-slate-500">
+                      {c.deliveryFrequency === 'WEEKLY'
+                        ? t.customers.weeklyOrder
+                        : t.customers.dailyOrder}
+                    </p>
                     <p className="font-bold text-slate-900">
-                      {formatLitres(c.expectedDailyLitres)}
+                      {c.deliveryFrequency === 'WEEKLY'
+                        ? formatLitres(c.expectedWeeklyLitres ?? c.expectedDailyLitres * 7)
+                        : formatLitres(c.expectedDailyLitres)}
                     </p>
                   </div>
                   {c.balance && (
@@ -1625,6 +1696,33 @@ export function CustomersPage() {
                   onChange={(e) => setCustLocation(e.target.value)}
                 />
               </div>
+              <div className="space-y-1.5">
+                <p className="text-sm font-semibold text-slate-800">
+                  {t.customers.deliveryFrequencyLabel}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { key: 'DAILY', label: t.customers.freqDaily },
+                      { key: 'WEEKLY', label: t.customers.freqWeekly },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setCustDeliveryFrequency(opt.key)}
+                      className={`rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                        custDeliveryFrequency === opt.key
+                          ? 'border-[#1b6b3a] bg-[#e6f2ea] text-[#14532d]'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <Input
                   label={t.customers.agreedPriceLabel}
@@ -1635,15 +1733,30 @@ export function CustomersPage() {
                   onChange={(e) => setCustPrice(e.target.value)}
                   required
                 />
-                <Input
-                  label={t.customers.expectedDailyLabel}
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  value={custExpected}
-                  onChange={(e) => setCustExpected(e.target.value)}
-                  required
-                />
+                {custDeliveryFrequency === 'WEEKLY' ? (
+                  <Input
+                    label={t.customers.expectedWeeklyLitresLabel}
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    value={custExpectedWeekly}
+                    onChange={(e) => setCustExpectedWeekly(e.target.value)}
+                    hint={tFmt(t.customers.weeklyEquivalentHint, {
+                      daily: formatLitres(Number(custExpectedWeekly || 0) / 7),
+                    })}
+                    required
+                  />
+                ) : (
+                  <Input
+                    label={t.customers.expectedDailyLabel}
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    value={custExpected}
+                    onChange={(e) => setCustExpected(e.target.value)}
+                    required
+                  />
+                )}
               </div>
 
               {editingCustomer && (

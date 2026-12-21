@@ -2,6 +2,7 @@ import { env } from './config/env';
 import { prisma } from './config/prisma';
 import { createApp } from './app';
 import { runDueVaccinationAutoReminders } from './modules/health/health.service';
+import { runCustomerPaymentAutoReminders } from './modules/customers/customers.service';
 
 const app = createApp();
 
@@ -18,6 +19,9 @@ const server = app.listen(env.PORT, () => {
         void runDueVaccinationAutoReminders().catch((err: unknown) => {
           console.error('Initial auto vaccination reminder run failed:', err);
         });
+        void runCustomerPaymentAutoReminders().catch((err: unknown) => {
+          console.error('Initial auto customer payment reminder run failed:', err);
+        });
       }
     })
     .catch((err: unknown) => {
@@ -32,6 +36,9 @@ if (env.NODE_ENV !== 'test') {
   reminderInterval = setInterval(() => {
     void runDueVaccinationAutoReminders().catch((err: unknown) => {
       console.error('Scheduled auto vaccination reminder run failed:', err);
+    });
+    void runCustomerPaymentAutoReminders().catch((err: unknown) => {
+      console.error('Scheduled auto customer payment reminder run failed:', err);
     });
   }, 60 * 60 * 1000);
   reminderInterval.unref();

@@ -545,4 +545,96 @@ describe('Cow & Customer Detail Pages', () => {
       expect(screen.getByText('Supply Agreement & Summary')).toBeInTheDocument();
     });
   });
+
+  it('displays weekly order quantity and sends statement/payment reminder via SMS or WhatsApp on CustomerDetailPage', async () => {
+    useAuthStore.getState().setSession(OWNER_SESSION);
+    let capturedMsgBody: Record<string, unknown> | null = null;
+
+    const weeklyCustomer = {
+      ...SAMPLE_CUSTOMER_DETAIL,
+      deliveryFrequency: 'WEEKLY' as const,
+      expectedWeeklyLitres: 35,
+      expectedDailyLitres: 5,
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const u = String(url);
+      if (u.endsWith('/farms/farm-1/customers/cust-1')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ success: true, data: { customer: weeklyCustomer } }),
+        } as Response;
+      }
+      if (u.includes('/customers/reminders/status')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: {
+              capabilities: {
+                smsConfigured: false,
+                whatsappConfigured: false,
+                smsProvider: 'log',
+                whatsappProvider: 'log',
+              },
+              recentMessages: [],
+            },
+          }),
+        } as Response;
+      }
+      if (u.endsWith('/farms/farm-1/customers/cust-1/send-message') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        capturedMsgBody = body;
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            success: true,
+            data: {
+              messageResult: {
+                delivered: false,
+                mode: 'PREVIEW_ONLY',
+                provider: 'log',
+                channel: body.channel,
+                recipientPhone: '+254722111333',
+                customerId: 'cust-1',
+                customerName: 'Mama Njeri Shop',
+                targetType: body.targetType,
+                message: '[Kiambu Green Dairy] Account Statement for Mama Njeri Shop',
+                externalMessageId: null,
+                whatsappUrl: 'https://wa.me/254722111333?text=Statement',
+                smsUrl: 'sms:+254722111333?body=Statement',
+                sentAt: '2026-12-21T08:20:00.000Z',
+              },
+            },
+          }),
+        } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, data: {} }) } as Response;
+    });
+
+    renderRoutes(['/customers/cust-1']);
+
+    await waitFor(() => {
+      expect(screen.getByText('Weekly Order')).toBeInTheDocument();
+    });
+    expect(screen.getByText(/35(\.0)? L/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Send Statement/i }));
+    const dialog = await screen.findByRole('dialog', { name: /Send via SMS \/ WhatsApp/i });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /Send Reminder/i }));
+
+    await waitFor(() => {
+      expect(capturedMsgBody).toMatchObject({
+        channel: 'WHATSAPP',
+        targetType: 'STATEMENT',
+      });
+    });
+
+    expect(await within(dialog).findByRole('link', { name: /Open in WhatsApp/i })).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: /Open SMS App/i })).toBeInTheDocument();
+  });
 });
