@@ -146,6 +146,7 @@ export interface FarmDashboardData {
   };
   productionAlerts: ProductionDropAlert[];
   activeWithdrawals?: ActiveMilkWithdrawalAlert[];
+  upcomingVaccinations?: VaccinationItem[];
   lowStockFeedAlerts?: LowStockFeedAlert[];
   deliveriesToday: {
     completedCount: number;
@@ -259,6 +260,7 @@ export interface MilkSummaryData {
   }[];
   productionAlerts: ProductionDropAlert[];
   activeWithdrawals?: ActiveMilkWithdrawalAlert[];
+  upcomingVaccinations?: VaccinationItem[];
   lowStockFeedAlerts?: LowStockFeedAlert[];
 }
 
@@ -1000,9 +1002,30 @@ export interface FinancesReportData {
   otherIncomes: OtherIncomeItem[];
 }
 
+export interface HealthFeedByAnimalItem {
+  animalId: string;
+  animalName: string;
+  tagNumber: string;
+  breed: string;
+  status: string;
+  checkInsCount: number;
+  attentionFlagsCount: number;
+  treatmentsCount: number;
+  activeWithdrawalsCount: number;
+  vaccinationsCount: number;
+  overdueVaccinationsCount: number;
+}
+
 export interface HealthFeedReportData {
   type: 'health-feed';
   period: { from: string; to: string; days: number };
+  selectedAnimal?: {
+    id: string;
+    name: string;
+    tagNumber: string;
+    breed: string;
+    status: string;
+  } | null;
   summary: {
     checkInsCount: number;
     attentionFlagsCount: number;
@@ -1013,7 +1036,9 @@ export interface HealthFeedReportData {
     lowStockFeedsCount: number;
     feedingLogsCount: number;
   };
+  byAnimal?: HealthFeedByAnimalItem[];
   activeWithdrawals: ActiveMilkWithdrawalAlert[];
+  checkIns?: HealthCheckInItem[];
   treatments: HealthTreatmentItem[];
   vaccinations: VaccinationItem[];
   feedItems: FeedItem[];

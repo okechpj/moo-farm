@@ -17,6 +17,7 @@ export const reportQuerySchema = z.object({
     from: optionalDateStr,
     to: optionalDateStr,
     days: z.coerce.number().int().min(1).max(365).default(30),
+    animalId: z.string().uuid().optional(),
   }),
 });
 
@@ -27,5 +28,6 @@ export const exportReportQuerySchema = z.object({
     from: optionalDateStr,
     to: optionalDateStr,
     days: z.coerce.number().int().min(1).max(365).default(30),
+    animalId: z.string().uuid().optional(),
   }),
 });

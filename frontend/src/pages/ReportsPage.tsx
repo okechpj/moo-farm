@@ -13,6 +13,7 @@ import {
 } from '../lib/formatters';
 import { useAuthStore } from '../stores/authStore';
 import {
+  AnimalItem,
   AnyReportData,
   ReportExportFormat,
   ReportType,
@@ -55,17 +56,34 @@ export function ReportsPage() {
   const todayStr = getNairobiTodayDate();
   const [fromDate, setFromDate] = useState(shiftDate(todayStr, -29));
   const [toDate, setToDate] = useState(todayStr);
+  const [selectedAnimalId, setSelectedAnimalId] = useState<string>('');
   const [exportingFormat, setExportingFormat] = useState<ReportExportFormat | null>(null);
   const [exportFeedback, setExportFeedback] = useState<{
     tone: 'success' | 'error';
     msg: string;
   } | null>(null);
 
+  const animalsQuery = useQuery({
+    queryKey: ['animals', farmId],
+    queryFn: () => apiRequest<{ animals: AnimalItem[] }>(`/farms/${farmId}/animals`),
+    enabled: Boolean(farmId) && canView && activeType === 'health-feed',
+  });
+
+  const animalQuerySuffix =
+    activeType === 'health-feed' && selectedAnimalId ? `&animalId=${selectedAnimalId}` : '';
+
   const reportQuery = useQuery({
-    queryKey: ['farm-report', farmId, activeType, fromDate, toDate],
+    queryKey: [
+      'farm-report',
+      farmId,
+      activeType,
+      fromDate,
+      toDate,
+      activeType === 'health-feed' ? selectedAnimalId : '',
+    ],
     queryFn: () =>
       apiRequest<{ report: AnyReportData }>(
-        `/farms/${farmId}/reports/data?type=${activeType}&from=${fromDate}&to=${toDate}`,
+        `/farms/${farmId}/reports/data?type=${activeType}&from=${fromDate}&to=${toDate}${animalQuerySuffix}`,
       ),
     enabled: Boolean(farmId) && canView && Boolean(fromDate) && Boolean(toDate),
   });
@@ -86,7 +104,7 @@ export function ReportsPage() {
     try {
       const fallback = `moo-farm-${activeType}-${fromDate}-to-${toDate}.${format}`;
       const { blob, filename } = await apiDownloadBlob(
-        `/farms/${farmId}/reports/export?type=${activeType}&format=${format}&from=${fromDate}&to=${toDate}`,
+        `/farms/${farmId}/reports/export?type=${activeType}&format=${format}&from=${fromDate}&to=${toDate}${animalQuerySuffix}`,
         fallback,
       );
       triggerBrowserDownload(blob, filename);
@@ -592,6 +610,30 @@ export function ReportsPage() {
           {/* 4. HEALTH & FEED OPS REPORT */}
           {report.type === 'health-feed' && (
             <div className="space-y-4">
+              <Card>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <label
+                    htmlFor="report-animal-filter"
+                    className="text-sm font-semibold text-slate-800"
+                  >
+                    {t.reports.filterByAnimalLabel}
+                  </label>
+                  <select
+                    id="report-animal-filter"
+                    value={selectedAnimalId}
+                    onChange={(e) => setSelectedAnimalId(e.target.value)}
+                    className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900"
+                  >
+                    <option value="">{t.reports.allAnimalsOption}</option>
+                    {(animalsQuery.data?.animals ?? []).map((cow) => (
+                      <option key={cow.id} value={cow.id}>
+                        {cow.name} ({cow.tagNumber})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </Card>
+
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <Card>
                   <p className="text-xs font-semibold text-slate-500">{t.reports.hfCheckIns}</p>
@@ -642,6 +684,47 @@ export function ReportsPage() {
                 </Card>
               </div>
 
+              {report.byAnimal && report.byAnimal.length > 0 && (
+                <Card>
+                  <h2 className="text-base font-bold text-slate-900 mb-3">
+                    {t.reports.healthByAnimalTitle}
+                  </h2>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left">
+                      <thead className="border-b border-slate-200 text-xs text-slate-500 uppercase">
+                        <tr>
+                          <th className="py-2 pr-3">{t.reports.colCow}</th>
+                          <th className="py-2 px-2 text-right">{t.reports.colCheckInsAttn}</th>
+                          <th className="py-2 px-2 text-right">{t.reports.colTreatments}</th>
+                          <th className="py-2 pl-2 text-right">{t.reports.colVaccinesOverdue}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {report.byAnimal.map((a) => (
+                          <tr key={a.animalId}>
+                            <td className="py-2.5 pr-3">
+                              <p className="font-semibold text-slate-900">{a.animalName}</p>
+                              <p className="text-xs text-slate-500">
+                                {a.tagNumber} • {a.breed}
+                              </p>
+                            </td>
+                            <td className="py-2.5 px-2 text-right text-slate-700">
+                              {a.checkInsCount} ({a.attentionFlagsCount})
+                            </td>
+                            <td className="py-2.5 px-2 text-right text-slate-700">
+                              {a.treatmentsCount}
+                            </td>
+                            <td className="py-2.5 pl-2 text-right font-semibold text-slate-900">
+                              {a.vaccinationsCount} ({a.overdueVaccinationsCount})
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+              )}
+
               <Card>
                 <h2 className="text-base font-bold text-slate-900 mb-3">
                   {t.reports.hfTreatmentsTitle}
@@ -683,6 +766,58 @@ export function ReportsPage() {
                               {tr.safeToSellDate
                                 ? formatNairobiDate(tr.safeToSellDate, locale)
                                 : '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+
+              <Card>
+                <h2 className="text-base font-bold text-slate-900 mb-3">
+                  {t.reports.hfVaccinationsTitle}
+                </h2>
+                {report.vaccinations.length === 0 ? (
+                  <p className="text-sm text-slate-500">{t.reports.noDataInPeriod}</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left">
+                      <thead className="border-b border-slate-200 text-xs text-slate-500 uppercase">
+                        <tr>
+                          <th className="py-2 pr-3">{t.reports.colDate}</th>
+                          <th className="py-2 px-2">{t.reports.colCow}</th>
+                          <th className="py-2 px-2">{t.health.vaccineNameLabel}</th>
+                          <th className="py-2 px-2">{t.reports.colNextDue}</th>
+                          <th className="py-2 pl-2">{t.reports.colStatus}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {report.vaccinations.map((v) => (
+                          <tr key={v.id}>
+                            <td className="py-2.5 pr-3 text-slate-600">
+                              {formatNairobiDate(v.administeredDate, locale)}
+                            </td>
+                            <td className="py-2.5 px-2 font-semibold text-slate-900">
+                              {v.animalName}
+                            </td>
+                            <td className="py-2.5 px-2 text-slate-800">{v.vaccineName}</td>
+                            <td className="py-2.5 px-2 text-slate-600">
+                              {v.nextDueDate ? formatNairobiDate(v.nextDueDate, locale) : '—'}
+                            </td>
+                            <td className="py-2.5 pl-2">
+                              <Badge
+                                tone={
+                                  v.dueStatus === 'OVERDUE'
+                                    ? 'red'
+                                    : v.dueStatus === 'DUE_SOON'
+                                      ? 'amber'
+                                      : 'green'
+                                }
+                              >
+                                {t.statuses.vaccinationDue[v.dueStatus]}
+                              </Badge>
                             </td>
                           </tr>
                         ))}

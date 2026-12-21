@@ -305,26 +305,101 @@ export async function buildFinancesReport(
 export async function buildHealthFeedReport(
   farmId: string,
   period: { fromStr: string; toStr: string; fromDate: Date; toDate: Date; days: number },
+  animalId?: string,
 ) {
-  const [checkIns, treatments, vaccinations, activeWithdrawals, feedItems, feedingLogs] =
-    await Promise.all([
-      listCheckIns(farmId, { from: period.fromStr, to: period.toStr, limit: 200 }),
-      listTreatments(farmId, { limit: 100, includeFinancials: true }),
-      listVaccinations(farmId, { limit: 100 }),
-      getActiveMilkWithdrawals(farmId),
-      listFeedItems(farmId, true),
-      listFeedingLogs(farmId, { from: period.fromStr, to: period.toStr, limit: 200 }),
-    ]);
+  const [
+    checkIns,
+    treatments,
+    vaccinations,
+    allActiveWithdrawals,
+    feedItems,
+    feedingLogs,
+    animals,
+  ] = await Promise.all([
+    listCheckIns(farmId, { animalId, from: period.fromStr, to: period.toStr, limit: 200 }),
+    listTreatments(farmId, { animalId, limit: 100, includeFinancials: true }),
+    listVaccinations(farmId, { animalId, limit: 100 }),
+    getActiveMilkWithdrawals(farmId),
+    listFeedItems(farmId, true),
+    listFeedingLogs(farmId, { animalId, from: period.fromStr, to: period.toStr, limit: 200 }),
+    prisma.animal.findMany({
+      where: { farmId, archivedAt: null, ...(animalId ? { id: animalId } : {}) },
+      select: { id: true, name: true, tagNumber: true, breed: true, status: true },
+      orderBy: { name: 'asc' },
+    }),
+  ]);
 
+  const activeWithdrawals = animalId
+    ? allActiveWithdrawals.filter((w) => w.animalId === animalId)
+    : allActiveWithdrawals;
   const periodTreatments = treatments.filter(
     (tr) => tr.treatmentDate >= period.fromStr && tr.treatmentDate <= period.toStr,
   );
   const overdueVaccines = vaccinations.filter((v) => v.dueStatus === 'OVERDUE');
   const lowStockFeeds = feedItems.filter((f) => f.isLowStock);
 
+  const byAnimalMap = new Map<
+    string,
+    {
+      animalId: string;
+      animalName: string;
+      tagNumber: string;
+      breed: string;
+      status: string;
+      checkInsCount: number;
+      attentionFlagsCount: number;
+      treatmentsCount: number;
+      activeWithdrawalsCount: number;
+      vaccinationsCount: number;
+      overdueVaccinationsCount: number;
+    }
+  >();
+
+  for (const a of animals) {
+    byAnimalMap.set(a.id, {
+      animalId: a.id,
+      animalName: a.name,
+      tagNumber: a.tagNumber,
+      breed: a.breed,
+      status: a.status,
+      checkInsCount: 0,
+      attentionFlagsCount: 0,
+      treatmentsCount: 0,
+      activeWithdrawalsCount: 0,
+      vaccinationsCount: 0,
+      overdueVaccinationsCount: 0,
+    });
+  }
+
+  for (const ci of checkIns) {
+    const row = byAnimalMap.get(ci.animalId);
+    if (row) {
+      row.checkInsCount += 1;
+      if (ci.needsAttention) row.attentionFlagsCount += 1;
+    }
+  }
+  for (const tr of periodTreatments) {
+    const row = byAnimalMap.get(tr.animalId);
+    if (row) row.treatmentsCount += 1;
+  }
+  for (const wd of activeWithdrawals) {
+    const row = byAnimalMap.get(wd.animalId);
+    if (row) row.activeWithdrawalsCount += 1;
+  }
+  for (const v of vaccinations) {
+    const row = byAnimalMap.get(v.animalId);
+    if (row) {
+      row.vaccinationsCount += 1;
+      if (v.dueStatus === 'OVERDUE') row.overdueVaccinationsCount += 1;
+    }
+  }
+
+  const selectedAnimal = animalId ? (animals[0] ?? null) : null;
+
   return {
     type: 'health-feed' as const,
     period: { from: period.fromStr, to: period.toStr, days: period.days },
+    selectedAnimal,
     summary: {
       checkInsCount: checkIns.length,
       attentionFlagsCount: checkIns.filter((c) => c.needsAttention).length,
@@ -335,7 +410,9 @@ export async function buildHealthFeedReport(
       lowStockFeedsCount: lowStockFeeds.length,
       feedingLogsCount: feedingLogs.length,
     },
+    byAnimal: Array.from(byAnimalMap.values()),
     activeWithdrawals,
+    checkIns,
     treatments: periodTreatments,
     vaccinations,
     feedItems,
@@ -345,7 +422,7 @@ export async function buildHealthFeedReport(
 
 export async function getReportData(
   farmId: string,
-  options: { type: ReportType; from?: string; to?: string; days: number },
+  options: { type: ReportType; from?: string; to?: string; days: number; animalId?: string },
 ) {
   const period = resolvePeriod(options);
   switch (options.type) {
@@ -356,13 +433,20 @@ export async function getReportData(
     case 'finances':
       return buildFinancesReport(farmId, period);
     case 'health-feed':
-      return buildHealthFeedReport(farmId, period);
+      return buildHealthFeedReport(farmId, period, options.animalId);
   }
 }
 
 export async function buildExportFile(
   farmId: string,
-  options: { type: ReportType; format: ExportFormat; from?: string; to?: string; days: number },
+  options: {
+    type: ReportType;
+    format: ExportFormat;
+    from?: string;
+    to?: string;
+    days: number;
+    animalId?: string;
+  },
 ): Promise<{
   buffer: Buffer;
   contentType: string;
@@ -564,10 +648,14 @@ export async function buildExportFile(
       ],
     };
   } else {
-    const data = await buildHealthFeedReport(farmId, period);
+    const data = await buildHealthFeedReport(farmId, period, options.animalId);
     spec = {
-      title: 'Health & Feed Operations Report',
-      subtitle: 'Treatments, milk withdrawals, vaccinations, and feed inventory',
+      title: data.selectedAnimal
+        ? `Animal Health History — ${data.selectedAnimal.name} (${data.selectedAnimal.tagNumber})`
+        : 'Health & Feed Operations Report',
+      subtitle: data.selectedAnimal
+        ? 'Per-animal check-ins, treatments, milk withdrawals, vaccinations, and feeding'
+        : 'Treatments, milk withdrawals, vaccinations, per-animal health, and feed inventory',
       farmName,
       periodLabel,
       generatedAtLabel,
@@ -580,6 +668,26 @@ export async function buildExportFile(
         { label: 'Feeding Logs in Period', value: String(data.summary.feedingLogsCount) },
       ],
       sheets: [
+        {
+          name: 'By Animal',
+          title: 'Health History by Animal',
+          columns: [
+            { header: 'Cow', width: 20 },
+            { header: 'Tag', width: 12 },
+            { header: 'Check-Ins (Attn)', width: 16 },
+            { header: 'Treatments', width: 12 },
+            { header: 'Withdrawals', width: 12 },
+            { header: 'Vaccines (Overdue)', width: 18 },
+          ],
+          rows: data.byAnimal.map((a) => [
+            a.animalName,
+            a.tagNumber,
+            `${a.checkInsCount} (${a.attentionFlagsCount})`,
+            a.treatmentsCount,
+            a.activeWithdrawalsCount,
+            `${a.vaccinationsCount} (${a.overdueVaccinationsCount})`,
+          ]),
+        },
         {
           name: 'Treatments',
           title: 'Illness & Treatment Logs',
@@ -598,6 +706,26 @@ export async function buildExportFile(
             tr.medicationName ?? '',
             tr.status,
             tr.safeToSellDate ?? 'None',
+          ]),
+        },
+        {
+          name: 'Vaccinations',
+          title: 'Vaccination Schedule & History',
+          columns: [
+            { header: 'Date Given', width: 14 },
+            { header: 'Cow', width: 18 },
+            { header: 'Vaccine', width: 20 },
+            { header: 'Next Due', width: 14 },
+            { header: 'Status', width: 12 },
+            { header: 'Vet', width: 16 },
+          ],
+          rows: data.vaccinations.map((v) => [
+            v.administeredDate,
+            `${v.animalName} (${v.animalTag})`,
+            v.vaccineName,
+            v.nextDueDate ?? 'None',
+            v.dueStatus,
+            v.administeredBy ?? '',
           ]),
         },
         {

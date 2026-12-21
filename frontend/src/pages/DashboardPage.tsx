@@ -159,6 +159,24 @@ export function DashboardPage() {
         />
       ))}
 
+      {(data.upcomingVaccinations ?? []).slice(0, 3).map((v) => (
+        <AlertBanner
+          key={v.id}
+          tone={v.dueStatus === 'OVERDUE' ? 'error' : 'warning'}
+          title={tFmt(
+            v.dueStatus === 'OVERDUE'
+              ? t.dashboard.upcomingVacOverdueTitle
+              : t.dashboard.upcomingVacDueTitle,
+            { name: v.animalName },
+          )}
+          message={tFmt(t.dashboard.upcomingVacMessage, {
+            vaccine: v.vaccineName,
+            date: v.nextDueDate ? formatNairobiDate(v.nextDueDate, locale) : '',
+            tag: v.animalTag,
+          })}
+        />
+      ))}
+
       {data.productionAlerts.map((alert) => (
         <AlertBanner
           key={alert.animalId}

@@ -8,7 +8,7 @@ import { round2, toNumber } from '../../utils/numbers';
 import { computeCustomerBalances } from '../customers/customers.service';
 import { getMilkSummary, getSupplyBalance } from '../milk/milk.service';
 import { getLowStockFeedAlerts } from '../feed/feed.service';
-import { getActiveMilkWithdrawals } from '../health/health.service';
+import { getActiveMilkWithdrawals, getHealthSummary } from '../health/health.service';
 
 export async function createFarm(
   ownerUserId: string,
@@ -230,7 +230,7 @@ export async function getFarmDashboard(
     customerBalances,
     pendingInvitationsCount,
     recentAuditLogs,
-    activeWithdrawals,
+    healthSummary,
     lowStockFeedAlerts,
   ] = await Promise.all([
     getFarmById(farmId),
@@ -270,9 +270,11 @@ export async function getFarmDashboard(
           },
         })
       : Promise.resolve(null),
-    canViewHealth ? getActiveMilkWithdrawals(farmId, todayStr) : Promise.resolve([]),
+    canViewHealth ? getHealthSummary(farmId) : Promise.resolve(null),
     canViewFeed ? getLowStockFeedAlerts(farmId) : Promise.resolve([]),
   ]);
+  const activeWithdrawals = healthSummary ? healthSummary.activeWithdrawals : [];
+  const upcomingVaccinations = healthSummary ? healthSummary.vaccinationAlerts : [];
 
   let primaryCowTodayLitres = 0;
   if (activeAnimals.length === 1) {
@@ -344,6 +346,7 @@ export async function getFarmDashboard(
     milkToday: milkSummary.today,
     productionAlerts: milkSummary.productionAlerts,
     activeWithdrawals,
+    upcomingVaccinations,
     lowStockFeedAlerts,
     deliveriesToday: {
       completedCount: completedDeliveriesCount,

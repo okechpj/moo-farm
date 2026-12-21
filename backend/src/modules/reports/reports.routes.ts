@@ -30,6 +30,7 @@ reportsRouter.get(
         from: req.query.from as string | undefined,
         to: req.query.to as string | undefined,
         days: Number(req.query.days ?? 30),
+        animalId: req.query.animalId as string | undefined,
       });
       return sendSuccess(res, { report });
     } catch (err) {
@@ -52,6 +53,7 @@ reportsRouter.get(
         from: req.query.from as string | undefined,
         to: req.query.to as string | undefined,
         days: Number(req.query.days ?? 30),
+        animalId: req.query.animalId as string | undefined,
       });
 
       await recordAuditLog({
