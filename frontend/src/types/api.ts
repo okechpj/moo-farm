@@ -652,6 +652,56 @@ export interface HealthSummaryData {
   cowsNeedingAttention: HealthCheckInItem[];
 }
 
+export type MessagingChannel = 'SMS' | 'WHATSAPP';
+export type HealthReminderTargetType = 'VACCINATION' | 'TREATMENT' | 'DIGEST';
+
+export interface HealthReminderRecipient {
+  userId: string;
+  fullName: string;
+  phone: string;
+  roleCode: RoleCode;
+  roleName: string;
+}
+
+export interface HealthReminderHistoryItem {
+  id: string;
+  channel: MessagingChannel;
+  targetType: HealthReminderTargetType;
+  recipientPhone: string;
+  recipientName: string | null;
+  provider: string;
+  mode: 'GATEWAY_SENT' | 'PREVIEW_ONLY' | string;
+  messagePreview: string;
+  sentBy: string;
+  createdAt: string;
+}
+
+export interface HealthReminderStatusData {
+  capabilities: {
+    smsConfigured: boolean;
+    whatsappConfigured: boolean;
+    smsProvider: string;
+    whatsappProvider: string;
+  };
+  recipients: HealthReminderRecipient[];
+  recentReminders: HealthReminderHistoryItem[];
+}
+
+export interface SendHealthReminderResult {
+  delivered: boolean;
+  mode: 'GATEWAY_SENT' | 'PREVIEW_ONLY';
+  provider: string;
+  channel: MessagingChannel;
+  recipientPhone: string;
+  recipientName: string | null;
+  targetType: HealthReminderTargetType;
+  message: string;
+  externalMessageId: string | null;
+  whatsappUrl: string;
+  smsUrl: string;
+  sentAt: string;
+}
+
 export interface FarmExpenseItem {
   id: string;
   farmId: string;

@@ -15,6 +15,7 @@ import {
   listCheckInsQuerySchema,
   listTreatmentsQuerySchema,
   listVaccinationsQuerySchema,
+  sendHealthReminderSchema,
   updateTreatmentSchema,
   updateVaccinationSchema,
 } from './health.schema';
@@ -22,10 +23,12 @@ import {
   createCheckIn,
   createTreatment,
   createVaccination,
+  getHealthReminderStatus,
   getHealthSummary,
   listCheckIns,
   listTreatments,
   listVaccinations,
+  sendHealthReminder,
   updateTreatment,
   updateVaccination,
 } from './health.service';
@@ -190,6 +193,34 @@ healthRouter.patch(
         req,
       );
       return sendSuccess(res, { treatment });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+healthRouter.get('/reminders/status', requirePermission('health.view'), async (req, res, next) => {
+  try {
+    const status = await getHealthReminderStatus(req.farmContext!.farmId);
+    return sendSuccess(res, status);
+  } catch (err) {
+    next(err);
+  }
+});
+
+healthRouter.post(
+  '/reminders/send',
+  requirePermission('health.manage'),
+  validate(sendHealthReminderSchema),
+  async (req, res, next) => {
+    try {
+      const reminder = await sendHealthReminder(
+        req.farmContext!.farmId,
+        req.user!.id,
+        req.body,
+        req,
+      );
+      return sendSuccess(res, { reminder }, 201);
     } catch (err) {
       next(err);
     }

@@ -16,6 +16,26 @@ const envSchema = z.object({
     .optional()
     .transform((v) => v === 'true'),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
+
+  // Optional SMS & WhatsApp Messaging Gateways
+  MESSAGING_PROVIDER: z
+    .enum(['auto', 'africastalking', 'twilio', 'whatsapp_cloud', 'webhook', 'log'])
+    .default('auto'),
+  AT_API_KEY: z.string().optional(),
+  AT_USERNAME: z.string().optional(),
+  AT_SENDER_ID: z.string().optional(),
+  AT_SANDBOX: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
+  TWILIO_ACCOUNT_SID: z.string().optional(),
+  TWILIO_AUTH_TOKEN: z.string().optional(),
+  TWILIO_SMS_FROM: z.string().optional(),
+  TWILIO_WHATSAPP_FROM: z.string().optional(),
+  WHATSAPP_CLOUD_TOKEN: z.string().optional(),
+  WHATSAPP_CLOUD_PHONE_NUMBER_ID: z.string().optional(),
+  MESSAGING_WEBHOOK_URL: z.string().url().optional().or(z.literal('')),
+  MESSAGING_WEBHOOK_SECRET: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

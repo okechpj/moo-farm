@@ -2,6 +2,7 @@ import {
   AppetiteLevel,
   CowMood,
   HealthTreatmentStatus,
+  MembershipStatus,
   Prisma,
   WaterIntakeLevel,
 } from '@prisma/client';
@@ -15,6 +16,11 @@ import {
   shiftDateString,
 } from '../../utils/date';
 import { Errors } from '../../utils/errors';
+import {
+  dispatchMessage,
+  getMessagingCapabilities,
+  MessagingChannel,
+} from '../../utils/messaging';
 import { round2, toNumber } from '../../utils/numbers';
 
 export type VaccinationDueStatus = 'OVERDUE' | 'DUE_SOON' | 'UPCOMING' | 'NONE';
@@ -903,4 +909,368 @@ export async function updateTreatment(
   });
 
   return serializeTreatment(updated, getNairobiDateString(), includeFinancials);
+}
+
+export type HealthReminderTargetType = 'VACCINATION' | 'TREATMENT' | 'DIGEST';
+
+export function composeVaccinationReminderMessage(params: {
+  farmName: string;
+  animalName: string;
+  tagNumber: string;
+  vaccineName: string;
+  nextDueDate: string | null;
+  dueStatus: VaccinationDueStatus;
+  daysUntilDue: number | null;
+  locale: 'en' | 'sw';
+}): string {
+  const { farmName, animalName, tagNumber, vaccineName, nextDueDate, dueStatus, daysUntilDue, locale } =
+    params;
+
+  if (locale === 'sw') {
+    if (!nextDueDate) {
+      return `[${farmName}] Ukumbusho wa Chanjo: ${animalName} (${tagNumber}) — ${vaccineName}.`;
+    }
+    if (dueStatus === 'OVERDUE') {
+      const overdueDays = Math.abs(daysUntilDue ?? 0);
+      return `[${farmName}] CHANJO IMECHELEWA: ${animalName} (${tagNumber}) anahitaji chanjo ya ${vaccineName}. Tarehe ilikuwa ${nextDueDate} (imechelewa siku ${overdueDays}).`;
+    }
+    return `[${farmName}] Ukumbusho wa Chanjo: ${animalName} (${tagNumber}) atahitaji chanjo ya ${vaccineName} tarehe ${nextDueDate}${daysUntilDue !== null ? ` (bado siku ${daysUntilDue})` : ''}.`;
+  }
+
+  if (!nextDueDate) {
+    return `[${farmName}] Vaccination Reminder: ${animalName} (${tagNumber}) — ${vaccineName}.`;
+  }
+  if (dueStatus === 'OVERDUE') {
+    const overdueDays = Math.abs(daysUntilDue ?? 0);
+    return `[${farmName}] OVERDUE VACCINATION: ${animalName} (${tagNumber}) is due for ${vaccineName}. Due date was ${nextDueDate} (${overdueDays}d overdue).`;
+  }
+  return `[${farmName}] Vaccination Reminder: ${animalName} (${tagNumber}) is due for ${vaccineName} on ${nextDueDate}${daysUntilDue !== null ? ` (in ${daysUntilDue}d)` : ''}.`;
+}
+
+export function composeTreatmentReminderMessage(params: {
+  farmName: string;
+  animalName: string;
+  tagNumber: string;
+  conditionName: string;
+  medicationName: string | null;
+  status: HealthTreatmentStatus;
+  withdrawalEndDate: string | null;
+  safeToSellDate: string | null;
+  isWithdrawalActive: boolean;
+  daysRemaining: number;
+  locale: 'en' | 'sw';
+}): string {
+  const {
+    farmName,
+    animalName,
+    tagNumber,
+    conditionName,
+    medicationName,
+    status,
+    withdrawalEndDate,
+    safeToSellDate,
+    isWithdrawalActive,
+    daysRemaining,
+    locale,
+  } = params;
+
+  const medSuffix = medicationName ? ` (${medicationName})` : '';
+  if (locale === 'sw') {
+    if (isWithdrawalActive && withdrawalEndDate) {
+      return `[${farmName}] Tahadhari ya Matibabu & Maziwa: ${animalName} (${tagNumber}) anatibiwa ${conditionName}${medSuffix}. Usiuze maziwa hadi ${safeToSellDate ?? withdrawalEndDate} (bado siku ${daysRemaining}).`;
+    }
+    return `[${farmName}] Ukumbusho wa Matibabu (${status}): ${animalName} (${tagNumber}) — ${conditionName}${medSuffix}. Tafadhali fuatilia hali yake leo.`;
+  }
+
+  if (isWithdrawalActive && withdrawalEndDate) {
+    return `[${farmName}] Treatment & Milk Withdrawal Alert: ${animalName} (${tagNumber}) — ${conditionName}${medSuffix}. Do not sell milk until ${safeToSellDate ?? withdrawalEndDate} (${daysRemaining}d remaining).`;
+  }
+  return `[${farmName}] Treatment Follow-up (${status}): ${animalName} (${tagNumber}) — ${conditionName}${medSuffix}. Please check cow recovery today.`;
+}
+
+export function composeHealthDigestMessage(params: {
+  farmName: string;
+  todayStr: string;
+  vaccinationAlerts: Array<{
+    animalName: string;
+    animalTag: string;
+    vaccineName: string;
+    nextDueDate: string | null;
+    dueStatus: VaccinationDueStatus;
+  }>;
+  activeWithdrawals: Array<{
+    animalName: string;
+    animalTag: string;
+    conditionName: string;
+    safeToSellDate: string | null;
+  }>;
+  ongoingTreatmentsCount: number;
+  locale: 'en' | 'sw';
+}): string {
+  const {
+    farmName,
+    todayStr,
+    vaccinationAlerts,
+    activeWithdrawals,
+    ongoingTreatmentsCount,
+    locale,
+  } = params;
+
+  const vacLines = vaccinationAlerts.slice(0, 4).map((v) =>
+    locale === 'sw'
+      ? `- ${v.animalName} (${v.animalTag}): ${v.vaccineName} (${v.dueStatus === 'OVERDUE' ? 'imechelewa' : v.nextDueDate ?? ''})`
+      : `- ${v.animalName} (${v.animalTag}): ${v.vaccineName} (${v.dueStatus === 'OVERDUE' ? 'OVERDUE' : v.nextDueDate ?? ''})`,
+  );
+
+  const wdLines = activeWithdrawals.slice(0, 4).map((w) =>
+    locale === 'sw'
+      ? `- ${w.animalName} (${w.animalTag}): ${w.conditionName} (zuia maziwa hadi ${w.safeToSellDate ?? ''})`
+      : `- ${w.animalName} (${w.animalTag}): ${w.conditionName} (withhold milk until ${w.safeToSellDate ?? ''})`,
+  );
+
+  if (locale === 'sw') {
+    const parts = [`[${farmName}] Muhtasari wa Afya (${todayStr}):`];
+    if (vacLines.length > 0) {
+      parts.push(`Chanjo zijazo/zilizochelewa (${vaccinationAlerts.length}):\n${vacLines.join('\n')}`);
+    }
+    if (wdLines.length > 0) {
+      parts.push(`Maziwa yaliyozuiliwa (${activeWithdrawals.length}):\n${wdLines.join('\n')}`);
+    }
+    if (vacLines.length === 0 && wdLines.length === 0) {
+      parts.push(
+        ongoingTreatmentsCount > 0
+          ? `Kuna matibabu ${ongoingTreatmentsCount} yanayoendelea. Hakuna chanjo zilizochelewa.`
+          : 'Hakuna chanjo zilizochelewa au maziwa yaliyozuiliwa leo.',
+      );
+    }
+    return parts.join('\n\n');
+  }
+
+  const parts = [`[${farmName}] Herd Health Reminder (${todayStr}):`];
+  if (vacLines.length > 0) {
+    parts.push(`Upcoming/Overdue Vaccinations (${vaccinationAlerts.length}):\n${vacLines.join('\n')}`);
+  }
+  if (wdLines.length > 0) {
+    parts.push(`Active Milk Withdrawals (${activeWithdrawals.length}):\n${wdLines.join('\n')}`);
+  }
+  if (vacLines.length === 0 && wdLines.length === 0) {
+    parts.push(
+      ongoingTreatmentsCount > 0
+        ? `${ongoingTreatmentsCount} ongoing treatment(s) require monitoring. No overdue vaccinations.`
+        : 'No overdue vaccinations or active milk withdrawals today.',
+    );
+  }
+  return parts.join('\n\n');
+}
+
+export async function getHealthReminderStatus(farmId: string) {
+  const [memberships, recentLogs] = await Promise.all([
+    prisma.farmMembership.findMany({
+      where: {
+        farmId,
+        status: MembershipStatus.ACTIVE,
+        user: { isActive: true },
+      },
+      include: {
+        user: { select: { id: true, fullName: true, phone: true } },
+        role: { select: { code: true, name: true } },
+      },
+      orderBy: { joinedAt: 'asc' },
+    }),
+    prisma.auditLog.findMany({
+      where: { farmId, action: 'health.reminder_sent' },
+      include: {
+        actor: { select: { id: true, fullName: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 15,
+    }),
+  ]);
+
+  return {
+    capabilities: getMessagingCapabilities(),
+    recipients: memberships.map((m) => ({
+      userId: m.user.id,
+      fullName: m.user.fullName,
+      phone: m.user.phone,
+      roleCode: m.role.code,
+      roleName: m.role.name,
+    })),
+    recentReminders: recentLogs.map((log) => {
+      const data = ((log.afterData ?? log.metadata ?? {}) as Record<string, unknown>);
+      return {
+        id: log.id,
+        channel: (data.channel as MessagingChannel | undefined) ?? 'SMS',
+        targetType: (data.targetType as HealthReminderTargetType | undefined) ?? 'DIGEST',
+        recipientPhone: String(data.recipientPhone ?? ''),
+        recipientName: data.recipientName ? String(data.recipientName) : null,
+        provider: String(data.provider ?? 'log'),
+        mode: String(data.mode ?? 'PREVIEW_ONLY'),
+        messagePreview: String(data.messagePreview ?? ''),
+        sentBy: log.actor?.fullName ?? 'System',
+        createdAt: log.createdAt,
+      };
+    }),
+  };
+}
+
+export async function sendHealthReminder(
+  farmId: string,
+  actorUserId: string,
+  input: {
+    channel: MessagingChannel;
+    targetType: HealthReminderTargetType;
+    targetId?: string;
+    recipientUserId?: string;
+    recipientPhone?: string;
+    locale: 'en' | 'sw';
+    customMessage?: string;
+  },
+  req: Request,
+) {
+  const todayStr = getNairobiDateString();
+  const farm = await prisma.farm.findFirst({
+    where: { id: farmId, archivedAt: null },
+    select: { id: true, name: true },
+  });
+  if (!farm) {
+    throw Errors.notFound('Farm was not found.');
+  }
+
+  let resolvedPhone = input.recipientPhone?.trim() || '';
+  let recipientName: string | null = null;
+
+  if (!resolvedPhone) {
+    const targetUserId = input.recipientUserId ?? actorUserId;
+    const membership = await prisma.farmMembership.findFirst({
+      where: {
+        farmId,
+        userId: targetUserId,
+        status: MembershipStatus.ACTIVE,
+      },
+      include: {
+        user: { select: { id: true, fullName: true, phone: true } },
+      },
+    });
+    if (!membership) {
+      throw Errors.notFound('Selected farm member was not found on this farm.');
+    }
+    resolvedPhone = membership.user.phone;
+    recipientName = membership.user.fullName;
+  }
+
+  let entityType: string = 'Farm';
+  let entityId: string = farm.id;
+  let defaultMessage = '';
+
+  if (input.targetType === 'VACCINATION') {
+    const vax = await prisma.vaccination.findFirst({
+      where: { id: input.targetId, farmId, animal: { archivedAt: null } },
+      include: { animal: { select: { id: true, name: true, tagNumber: true } } },
+    });
+    if (!vax) {
+      throw Errors.notFound('Vaccination record was not found on this farm.');
+    }
+    const nextDueStr = vax.nextDueDate ? formatDateOnly(vax.nextDueDate) : null;
+    const dueInfo = computeVaccinationDueStatus(nextDueStr, todayStr);
+    entityType = 'Vaccination';
+    entityId = vax.id;
+    defaultMessage = composeVaccinationReminderMessage({
+      farmName: farm.name,
+      animalName: vax.animal.name,
+      tagNumber: vax.animal.tagNumber,
+      vaccineName: vax.vaccineName,
+      nextDueDate: nextDueStr,
+      dueStatus: dueInfo.dueStatus,
+      daysUntilDue: dueInfo.daysUntilDue,
+      locale: input.locale,
+    });
+  } else if (input.targetType === 'TREATMENT') {
+    const tr = await prisma.healthTreatment.findFirst({
+      where: { id: input.targetId, farmId, animal: { archivedAt: null } },
+      include: { animal: { select: { id: true, name: true, tagNumber: true } } },
+    });
+    if (!tr) {
+      throw Errors.notFound('Treatment record was not found on this farm.');
+    }
+    const treatmentDateStr = formatDateOnly(tr.treatmentDate);
+    const withdrawalEndStr = tr.withdrawalEndDate ? formatDateOnly(tr.withdrawalEndDate) : null;
+    const wd = computeWithdrawalStatus(treatmentDateStr, withdrawalEndStr, todayStr);
+    entityType = 'HealthTreatment';
+    entityId = tr.id;
+    defaultMessage = composeTreatmentReminderMessage({
+      farmName: farm.name,
+      animalName: tr.animal.name,
+      tagNumber: tr.animal.tagNumber,
+      conditionName: tr.conditionName,
+      medicationName: tr.medicationName,
+      status: tr.status,
+      withdrawalEndDate: withdrawalEndStr,
+      safeToSellDate: wd.safeToSellDate,
+      isWithdrawalActive: wd.isActive,
+      daysRemaining: wd.daysRemaining,
+      locale: input.locale,
+    });
+  } else {
+    const summary = await getHealthSummary(farmId);
+    defaultMessage = composeHealthDigestMessage({
+      farmName: farm.name,
+      todayStr,
+      vaccinationAlerts: summary.vaccinationAlerts.map((v) => ({
+        animalName: v.animalName,
+        animalTag: v.animalTag,
+        vaccineName: v.vaccineName,
+        nextDueDate: v.nextDueDate,
+        dueStatus: v.dueStatus,
+      })),
+      activeWithdrawals: summary.activeWithdrawals.map((w) => ({
+        animalName: w.animalName,
+        animalTag: w.animalTag,
+        conditionName: w.conditionName,
+        safeToSellDate: w.safeToSellDate,
+      })),
+      ongoingTreatmentsCount: summary.ongoingTreatmentsCount,
+      locale: input.locale,
+    });
+  }
+
+  const finalMessage = input.customMessage?.trim() || defaultMessage;
+
+  const dispatchResult = await dispatchMessage({
+    channel: input.channel,
+    toPhone: resolvedPhone,
+    message: finalMessage,
+    metadata: {
+      farmId,
+      targetType: input.targetType,
+      targetId: input.targetId ?? null,
+    },
+  });
+
+  await recordAuditLog({
+    farmId,
+    actorUserId,
+    action: 'health.reminder_sent',
+    entityType,
+    entityId,
+    afterData: {
+      channel: dispatchResult.channel,
+      targetType: input.targetType,
+      targetId: input.targetId ?? null,
+      recipientPhone: dispatchResult.recipientPhone,
+      recipientName,
+      provider: dispatchResult.provider,
+      mode: dispatchResult.mode,
+      externalMessageId: dispatchResult.externalMessageId,
+      messagePreview: dispatchResult.message.slice(0, 240),
+    },
+    req,
+  });
+
+  return {
+    ...dispatchResult,
+    recipientName,
+    targetType: input.targetType,
+    sentAt: new Date().toISOString(),
+  };
 }

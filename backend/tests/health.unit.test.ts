@@ -3,8 +3,16 @@ import { describe, expect, it } from 'vitest';
 import {
   computeVaccinationDueStatus,
   computeWithdrawalStatus,
+  composeHealthDigestMessage,
+  composeTreatmentReminderMessage,
+  composeVaccinationReminderMessage,
   evaluateNeedsAttention,
 } from '../src/modules/health/health.service';
+import {
+  buildSmsDeepLink,
+  buildWhatsAppDeepLink,
+  dispatchMessage,
+} from '../src/utils/messaging';
 
 describe('Health module analytics & domain rules', () => {
   it('flags needsAttention for abnormal mood, appetite, water intake, or fever temperature', () => {
@@ -99,5 +107,95 @@ describe('Health module analytics & domain rules', () => {
       dueStatus: 'UPCOMING',
       daysUntilDue: 46,
     });
+  });
+
+  it('composes English and Kiswahili vaccination, treatment, and digest reminder messages', () => {
+    const vacMsgEn = composeVaccinationReminderMessage({
+      farmName: 'Kiambu Green Dairy',
+      animalName: 'Daisy',
+      tagNumber: 'KE-001',
+      vaccineName: 'FMD Booster',
+      nextDueDate: '2026-12-15',
+      dueStatus: 'OVERDUE',
+      daysUntilDue: -2,
+      locale: 'en',
+    });
+    expect(vacMsgEn).toContain('OVERDUE VACCINATION');
+    expect(vacMsgEn).toContain('Daisy (KE-001)');
+    expect(vacMsgEn).toContain('FMD Booster');
+
+    const vacMsgSw = composeVaccinationReminderMessage({
+      farmName: 'Kiambu Green Dairy',
+      animalName: 'Daisy',
+      tagNumber: 'KE-001',
+      vaccineName: 'FMD Booster',
+      nextDueDate: '2026-12-25',
+      dueStatus: 'DUE_SOON',
+      daysUntilDue: 4,
+      locale: 'sw',
+    });
+    expect(vacMsgSw).toContain('Ukumbusho wa Chanjo');
+    expect(vacMsgSw).toContain('bado siku 4');
+
+    const trMsg = composeTreatmentReminderMessage({
+      farmName: 'Kiambu Green Dairy',
+      animalName: 'Daisy',
+      tagNumber: 'KE-001',
+      conditionName: 'Mastitis',
+      medicationName: 'Penstrep',
+      status: 'ONGOING',
+      withdrawalEndDate: '2026-12-23',
+      safeToSellDate: '2026-12-24',
+      isWithdrawalActive: true,
+      daysRemaining: 3,
+      locale: 'en',
+    });
+    expect(trMsg).toContain('Milk Withdrawal Alert');
+    expect(trMsg).toContain('2026-12-24');
+
+    const digest = composeHealthDigestMessage({
+      farmName: 'Kiambu Green Dairy',
+      todayStr: '2026-12-21',
+      vaccinationAlerts: [
+        {
+          animalName: 'Daisy',
+          animalTag: 'KE-001',
+          vaccineName: 'FMD Booster',
+          nextDueDate: '2026-12-20',
+          dueStatus: 'OVERDUE',
+        },
+      ],
+      activeWithdrawals: [
+        {
+          animalName: 'Daisy',
+          animalTag: 'KE-001',
+          conditionName: 'Mastitis',
+          safeToSellDate: '2026-12-24',
+        },
+      ],
+      ongoingTreatmentsCount: 1,
+      locale: 'en',
+    });
+    expect(digest).toContain('Upcoming/Overdue Vaccinations (1)');
+    expect(digest).toContain('Active Milk Withdrawals (1)');
+  });
+
+  it('builds valid WhatsApp and SMS deep links and dispatches in preview mode when no gateway keys are set', async () => {
+    expect(buildWhatsAppDeepLink('+254711111222', 'Hello Daisy')).toBe(
+      'https://wa.me/254711111222?text=Hello%20Daisy',
+    );
+    expect(buildSmsDeepLink('+254711111222', 'Hello Daisy')).toBe(
+      'sms:+254711111222?body=Hello%20Daisy',
+    );
+
+    const res = await dispatchMessage({
+      channel: 'WHATSAPP',
+      toPhone: '0711111222',
+      message: 'Test vaccination reminder',
+    });
+    expect(res.recipientPhone).toBe('+254711111222');
+    expect(res.mode).toBe('PREVIEW_ONLY');
+    expect(res.provider).toBe('log');
+    expect(res.whatsappUrl).toContain('https://wa.me/254711111222');
   });
 });

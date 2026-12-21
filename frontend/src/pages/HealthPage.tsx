@@ -3,9 +3,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  Bell,
   CheckCircle2,
   Edit3,
+  ExternalLink,
   HeartPulse,
+  MessageSquare,
   Plus,
   ShieldAlert,
   Stethoscope,
@@ -27,9 +30,13 @@ import {
   AppetiteLevel,
   CowMood,
   HealthCheckInItem,
+  HealthReminderStatusData,
+  HealthReminderTargetType,
   HealthSummaryData,
   HealthTreatmentItem,
   HealthTreatmentStatus,
+  MessagingChannel,
+  SendHealthReminderResult,
   VaccinationItem,
   WaterIntakeLevel,
 } from '../types/api';
@@ -627,6 +634,81 @@ export function HealthPage() {
     },
   });
 
+  // Health Reminder (SMS / WhatsApp) Modal state
+  const [reminderModalOpen, setReminderModalOpen] = useState(false);
+  const [reminderTargetType, setReminderTargetType] =
+    useState<HealthReminderTargetType>('DIGEST');
+  const [reminderTargetId, setReminderTargetId] = useState<string | undefined>(undefined);
+  const [reminderTargetLabel, setReminderTargetLabel] = useState<string>('');
+  const [reminderChannel, setReminderChannel] = useState<MessagingChannel>('WHATSAPP');
+  const [reminderRecipientUserId, setReminderRecipientUserId] = useState<string>('');
+  const [reminderCustomPhone, setReminderCustomPhone] = useState<string>('');
+  const [reminderLocale, setReminderLocale] = useState<'en' | 'sw'>(locale);
+  const [reminderCustomMessage, setReminderCustomMessage] = useState<string>('');
+  const [reminderError, setReminderError] = useState<string | null>(null);
+  const [reminderResult, setReminderResult] = useState<SendHealthReminderResult | null>(null);
+
+  const reminderStatusQuery = useQuery({
+    queryKey: ['health-reminder-status', farmId],
+    queryFn: () =>
+      apiRequest<HealthReminderStatusData>(`/farms/${farmId}/health/reminders/status`),
+    enabled: Boolean(farmId) && reminderModalOpen,
+  });
+
+  useEffect(() => {
+    const recipients = reminderStatusQuery.data?.recipients ?? [];
+    if (recipients.length > 0 && !reminderRecipientUserId) {
+      setReminderRecipientUserId(recipients[0].userId);
+    }
+  }, [reminderStatusQuery.data, reminderRecipientUserId]);
+
+  const openReminderModal = (
+    targetType: HealthReminderTargetType,
+    targetId?: string,
+    label?: string,
+  ) => {
+    setReminderTargetType(targetType);
+    setReminderTargetId(targetId);
+    setReminderTargetLabel(label ?? '');
+    setReminderLocale(locale);
+    setReminderCustomMessage('');
+    setReminderError(null);
+    setReminderResult(null);
+    setReminderModalOpen(true);
+  };
+
+  const sendReminderMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ reminder: SendHealthReminderResult }>(
+        `/farms/${farmId}/health/reminders/send`,
+        {
+          method: 'POST',
+          body: {
+            channel: reminderChannel,
+            targetType: reminderTargetType,
+            ...(reminderTargetId ? { targetId: reminderTargetId } : {}),
+            ...(reminderCustomPhone.trim()
+              ? { recipientPhone: reminderCustomPhone.trim() }
+              : reminderRecipientUserId
+                ? { recipientUserId: reminderRecipientUserId }
+                : {}),
+            locale: reminderLocale,
+            ...(reminderCustomMessage.trim()
+              ? { customMessage: reminderCustomMessage.trim() }
+              : {}),
+          },
+        },
+      ),
+    onSuccess: (res) => {
+      setReminderError(null);
+      setReminderResult(res.reminder);
+      queryClient.invalidateQueries({ queryKey: ['health-reminder-status', farmId] });
+    },
+    onError: (err) => {
+      setReminderError(err instanceof ApiClientError ? err.message : t.health.reminderError);
+    },
+  });
+
   const summary = summaryQuery.data;
   const withdrawalDaysInt = Number(trWithdrawalDays || 0);
   const previewEndDate =
@@ -643,15 +725,28 @@ export function HealthPage() {
           <p className="text-sm text-slate-600">{t.health.subtitle}</p>
         </div>
 
-        {canManageHealth && activeAnimals.length > 0 && (
+        {canManageHealth && (
           <div className="flex flex-wrap gap-2">
-            <Button type="button" size="md" onClick={openAddTreatment}>
-              <Stethoscope className="h-4 w-4" />
-              {t.health.logTreatmentBtn}
-            </Button>
-            <Button type="button" size="md" variant="secondary" onClick={openAddVaccine}>
-              <Syringe className="h-4 w-4" />
-              {t.health.logVaccinationBtn}
+            {activeAnimals.length > 0 && (
+              <>
+                <Button type="button" size="md" onClick={openAddTreatment}>
+                  <Stethoscope className="h-4 w-4" />
+                  {t.health.logTreatmentBtn}
+                </Button>
+                <Button type="button" size="md" variant="secondary" onClick={openAddVaccine}>
+                  <Syringe className="h-4 w-4" />
+                  {t.health.logVaccinationBtn}
+                </Button>
+              </>
+            )}
+            <Button
+              type="button"
+              size="md"
+              variant="outline"
+              onClick={() => openReminderModal('DIGEST')}
+            >
+              <Bell className="h-4 w-4" />
+              {t.health.sendDigestBtn}
             </Button>
           </div>
         )}
@@ -1133,6 +1228,21 @@ export function HealthPage() {
                           type="button"
                           size="md"
                           variant="outline"
+                          onClick={() =>
+                            openReminderModal(
+                              'TREATMENT',
+                              tr.id,
+                              `${tr.animalName} (${tr.animalTag}) — ${tr.conditionName}`,
+                            )
+                          }
+                        >
+                          <MessageSquare className="h-4 w-4" />
+                          {t.health.sendReminderBtn}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="md"
+                          variant="outline"
                           onClick={() => openEditTreatment(tr)}
                         >
                           <Edit3 className="h-4 w-4" />
@@ -1224,15 +1334,32 @@ export function HealthPage() {
                     </div>
 
                     {canManageHealth && (
-                      <Button
-                        type="button"
-                        size="md"
-                        variant="outline"
-                        onClick={() => openEditVaccine(v)}
-                      >
-                        <Edit3 className="h-4 w-4" />
-                        {t.common.edit}
-                      </Button>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          size="md"
+                          variant="outline"
+                          onClick={() =>
+                            openReminderModal(
+                              'VACCINATION',
+                              v.id,
+                              `${v.animalName} (${v.animalTag}) — ${v.vaccineName}`,
+                            )
+                          }
+                        >
+                          <MessageSquare className="h-4 w-4" />
+                          {t.health.sendReminderBtn}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="md"
+                          variant="outline"
+                          onClick={() => openEditVaccine(v)}
+                        >
+                          <Edit3 className="h-4 w-4" />
+                          {t.common.edit}
+                        </Button>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -1573,6 +1700,238 @@ export function HealthPage() {
                 </Button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Send Health Reminder (SMS / WhatsApp) Modal */}
+      {reminderModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reminder-modal-title"
+            className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-white p-5 max-h-[92vh] overflow-y-auto safe-bottom"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div>
+                <h2 id="reminder-modal-title" className="text-lg font-extrabold text-slate-900">
+                  {t.health.reminderModalTitle}
+                </h2>
+                {reminderTargetLabel && (
+                  <p className="text-xs font-semibold text-slate-600">{reminderTargetLabel}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                aria-label={t.common.close}
+                onClick={() => setReminderModalOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              {reminderError && <AlertBanner tone="error" message={reminderError} />}
+
+              {reminderStatusQuery.data && (
+                <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700 border border-slate-200">
+                  <span>
+                    {reminderChannel === 'WHATSAPP'
+                      ? reminderStatusQuery.data.capabilities.whatsappConfigured
+                        ? tFmt(t.health.reminderGatewayActive, {
+                            provider: reminderStatusQuery.data.capabilities.whatsappProvider,
+                          })
+                        : t.health.reminderGatewayPreview
+                      : reminderStatusQuery.data.capabilities.smsConfigured
+                        ? tFmt(t.health.reminderGatewayActive, {
+                            provider: reminderStatusQuery.data.capabilities.smsProvider,
+                          })
+                        : t.health.reminderGatewayPreview}
+                  </span>
+                </div>
+              )}
+
+              <div>
+                <p className="text-sm font-semibold text-slate-700 mb-1.5">
+                  {t.health.reminderChannelLabel}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(['WHATSAPP', 'SMS'] as const).map((ch) => (
+                    <button
+                      key={ch}
+                      type="button"
+                      onClick={() => setReminderChannel(ch)}
+                      className={`rounded-xl border px-3 py-2.5 text-sm font-bold transition-colors ${
+                        reminderChannel === ch
+                          ? 'border-[#1b6b3a] bg-[#e6f2ea] text-[#14532d]'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {ch === 'WHATSAPP' ? 'WhatsApp' : 'SMS'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {(reminderStatusQuery.data?.recipients.length ?? 0) > 0 && (
+                <div>
+                  <label
+                    htmlFor="reminder-recipient-select"
+                    className="block text-sm font-semibold text-slate-700 mb-1"
+                  >
+                    {t.health.reminderRecipientLabel}
+                  </label>
+                  <select
+                    id="reminder-recipient-select"
+                    value={reminderRecipientUserId}
+                    onChange={(e) => setReminderRecipientUserId(e.target.value)}
+                    disabled={Boolean(reminderCustomPhone.trim())}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 disabled:bg-slate-100"
+                  >
+                    {reminderStatusQuery.data?.recipients.map((r) => (
+                      <option key={r.userId} value={r.userId}>
+                        {r.fullName} ({r.phone}) — {r.roleName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <Input
+                label={t.health.reminderCustomPhoneLabel}
+                placeholder={t.health.reminderCustomPhonePlaceholder}
+                value={reminderCustomPhone}
+                onChange={(e) => setReminderCustomPhone(e.target.value)}
+              />
+
+              <div>
+                <p className="text-sm font-semibold text-slate-700 mb-1.5">
+                  {t.health.reminderLangLabel}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { code: 'en', label: 'English' },
+                      { code: 'sw', label: 'Kiswahili' },
+                    ] as const
+                  ).map((lang) => (
+                    <button
+                      key={lang.code}
+                      type="button"
+                      onClick={() => setReminderLocale(lang.code)}
+                      className={`rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                        reminderLocale === lang.code
+                          ? 'border-[#1b6b3a] bg-[#e6f2ea] text-[#14532d]'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {lang.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="reminder-custom-msg"
+                  className="block text-sm font-semibold text-slate-700 mb-1"
+                >
+                  {t.health.reminderMessageLabel}
+                </label>
+                <textarea
+                  id="reminder-custom-msg"
+                  rows={3}
+                  placeholder={t.health.reminderMessagePlaceholder}
+                  value={reminderCustomMessage}
+                  onChange={(e) => setReminderCustomMessage(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              {reminderResult && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 space-y-2.5">
+                  <p className="text-xs font-bold text-emerald-900">
+                    {reminderResult.mode === 'GATEWAY_SENT'
+                      ? tFmt(t.health.reminderSentSuccess, {
+                          provider: reminderResult.provider,
+                          phone: reminderResult.recipientPhone,
+                        })
+                      : tFmt(t.health.reminderPreviewReady, {
+                          phone: reminderResult.recipientPhone,
+                        })}
+                  </p>
+                  <pre className="whitespace-pre-wrap rounded-lg bg-white p-2.5 text-xs text-slate-800 border border-emerald-100 font-sans">
+                    {reminderResult.message}
+                  </pre>
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href={reminderResult.whatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1b6b3a] px-3 py-2 text-xs font-bold text-white"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      {t.health.reminderOpenWhatsApp}
+                    </a>
+                    <a
+                      href={reminderResult.smsUrl}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      {t.health.reminderOpenSms}
+                    </a>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="flex-1"
+                  onClick={() => setReminderModalOpen(false)}
+                >
+                  {t.common.close}
+                </Button>
+                <Button
+                  type="button"
+                  loading={sendReminderMutation.isPending}
+                  onClick={() => sendReminderMutation.mutate()}
+                  className="flex-1"
+                >
+                  <Bell className="h-4 w-4" />
+                  {t.health.reminderSendNowBtn}
+                </Button>
+              </div>
+
+              {(reminderStatusQuery.data?.recentReminders.length ?? 0) > 0 && (
+                <div className="pt-3 border-t border-slate-100 space-y-2">
+                  <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                    {t.health.reminderHistoryTitle}
+                  </p>
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                    {reminderStatusQuery.data?.recentReminders.slice(0, 5).map((item) => (
+                      <div
+                        key={item.id}
+                        className="rounded-lg bg-slate-50 px-2.5 py-2 text-xs text-slate-700 border border-slate-100"
+                      >
+                        <div className="flex items-center justify-between gap-2 font-semibold">
+                          <span>
+                            {item.channel} → {item.recipientName ?? item.recipientPhone}
+                          </span>
+                          <Badge tone={item.mode === 'GATEWAY_SENT' ? 'green' : 'slate'}>
+                            {item.provider}
+                          </Badge>
+                        </div>
+                        <p className="mt-0.5 text-slate-600 line-clamp-2">{item.messagePreview}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

@@ -499,4 +499,111 @@ describe('Animal Health & Check-Ins UI', () => {
     expect(screen.getByText(/automatically be marked Withheld/i)).toBeInTheDocument();
     expect(screen.getByText('Withheld')).toBeInTheDocument();
   });
+
+  it('opens SMS / WhatsApp reminder modal on HealthPage and dispatches vaccination reminder', async () => {
+    useAuthStore.getState().setSession(OWNER_SESSION);
+
+    let capturedReminderBody: Record<string, unknown> | null = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/animals')) {
+        return { ok: true, status: 200, json: async () => ({ success: true, data: { animals: [SAMPLE_COW] } }) } as Response;
+      }
+      if (url.includes('/health/summary')) {
+        return { ok: true, status: 200, json: async () => ({ success: true, data: SAMPLE_SUMMARY }) } as Response;
+      }
+      if (url.includes('/health/check-ins')) {
+        return { ok: true, status: 200, json: async () => ({ success: true, data: { checkIns: [] } }) } as Response;
+      }
+      if (url.includes('/health/vaccinations')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ success: true, data: { vaccinations: SAMPLE_SUMMARY.vaccinationAlerts } }),
+        } as Response;
+      }
+      if (url.includes('/health/reminders/status')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: {
+              capabilities: {
+                smsConfigured: false,
+                whatsappConfigured: false,
+                smsProvider: 'log',
+                whatsappProvider: 'log',
+              },
+              recipients: [
+                {
+                  userId: 'u-owner-1',
+                  fullName: 'Grace Wanjiku',
+                  phone: '+254711111222',
+                  roleCode: 'FARM_OWNER',
+                  roleName: 'Farm Owner',
+                },
+              ],
+              recentReminders: [],
+            },
+          }),
+        } as Response;
+      }
+      if (url.includes('/health/reminders/send') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        capturedReminderBody = body;
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            success: true,
+            data: {
+              reminder: {
+                delivered: false,
+                mode: 'PREVIEW_ONLY',
+                provider: 'log',
+                channel: body.channel,
+                recipientPhone: '+254711111222',
+                recipientName: 'Grace Wanjiku',
+                targetType: body.targetType,
+                message: '[Kiambu Green Dairy] OVERDUE VACCINATION: Daisy (KE-001) is due for FMD Booster.',
+                externalMessageId: null,
+                whatsappUrl: 'https://wa.me/254711111222?text=OVERDUE',
+                smsUrl: 'sms:+254711111222?body=OVERDUE',
+                sentAt: '2026-12-21T06:10:00.000Z',
+              },
+            },
+          }),
+        } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, data: {} }) } as Response;
+    });
+
+    renderWithRouter(<HealthPage />, ['/health?tab=vaccinations']);
+
+    await waitFor(() => {
+      expect(screen.getByText('FMD Booster')).toBeInTheDocument();
+    });
+
+    const remindButtons = screen.getAllByRole('button', { name: /Send Reminder/i });
+    fireEvent.click(remindButtons[0]);
+
+    const dialog = await screen.findByRole('dialog', { name: /Send Health Reminder/i });
+    expect(within(dialog).getByText(/Daisy \(KE-001\) — FMD Booster/i)).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'SMS' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /Send Reminder/i }));
+
+    await waitFor(() => {
+      expect(capturedReminderBody).toMatchObject({
+        channel: 'SMS',
+        targetType: 'VACCINATION',
+        targetId: 'vac-1',
+      });
+    });
+
+    expect(await within(dialog).findByRole('link', { name: /Open in WhatsApp/i })).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: /Open SMS App/i })).toBeInTheDocument();
+  });
 });

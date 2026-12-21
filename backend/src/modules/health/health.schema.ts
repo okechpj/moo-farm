@@ -112,3 +112,25 @@ export const listTreatmentsQuerySchema = z.object({
     limit: z.coerce.number().int().min(1).max(200).default(60),
   }),
 });
+
+export const sendHealthReminderSchema = z.object({
+  body: z
+    .object({
+      channel: z.enum(['SMS', 'WHATSAPP']),
+      targetType: z.enum(['VACCINATION', 'TREATMENT', 'DIGEST']),
+      targetId: z.string().uuid('Valid target record ID is required').optional(),
+      recipientUserId: z.string().uuid('Valid farm member ID is required').optional(),
+      recipientPhone: z.string().trim().min(7).max(20).optional().or(z.literal('')),
+      locale: z.enum(['en', 'sw']).default('en'),
+      customMessage: z.string().trim().max(1000).optional().or(z.literal('')),
+    })
+    .superRefine((val, ctx) => {
+      if ((val.targetType === 'VACCINATION' || val.targetType === 'TREATMENT') && !val.targetId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['targetId'],
+          message: 'targetId is required for vaccination or treatment reminders',
+        });
+      }
+    }),
+});
